@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { auth, db, isConfigValid, getFirebaseConfig } from '../utils/firebase';
-import { doc, setDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, setDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { LogIn, Key, Mail, Lock, ShieldAlert, AlertCircle, HelpCircle, Save, Settings, Eye, EyeOff, X } from 'lucide-react';
 import { MADIFOR_LOGO_DATA_URI } from '../utils/logoAsset';
 
@@ -100,6 +100,7 @@ export default function Login({ onLoginSuccess }) {
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
+      let matchedTeacherDoc = null;
 
       // Pre-check that the account still exists in Firestore (prevents deleted teachers from briefly signing in and out)
       if (normalizedEmail !== 'system@flawlex.com') {
@@ -120,9 +121,17 @@ export default function Login({ onLoginSuccess }) {
           setLoading(false);
           return;
         }
+
+        if (!tSnap.empty) {
+          matchedTeacherDoc = tSnap.docs[0];
+        }
       }
 
       const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      // Keep teacher's stored authPass in sync (e.g. after "Forgot Password?" email reset) so future account deletion cleanly purges Firebase Auth
+      if (matchedTeacherDoc && !matchedTeacherDoc.data()?.isSeniorSuperUser && matchedTeacherDoc.data()?.authPass !== password) {
+        updateDoc(doc(db, "teachers", matchedTeacherDoc.id), { authPass: password }).catch(() => {});
+      }
       // Reset on success
       setFailedAttempts(0);
       setLockoutTimer(0);

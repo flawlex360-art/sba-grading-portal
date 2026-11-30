@@ -194,6 +194,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         isAdmin: true,
         name: "Admin",
         email: adminEmail,
+        authPass: adminPassword,
         institutionId: id,
         createdDate: new Date().toISOString()
       });
@@ -223,6 +224,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         await setDoc(doc(db, "teachers", teacherUid), {
           name: `${cls.className} Teacher`,
           email: cls.email,
+          authPass: adminPassword,
           assignedClass: cls.className,
           level: cls.level,
           subjects: cls.subList,
@@ -381,6 +383,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         isAdmin: true,
         name: "Admin",
         email: adminEmail.trim().toLowerCase(),
+        authPass: adminPassword.trim(),
         institutionId: id,
         createdDate: nowIso
       });

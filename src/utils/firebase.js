@@ -223,9 +223,15 @@ export const updateTeacherPassword = async (email, oldPassword, newPassword) => 
 };
 
 /**
- * Resets a teacher's Firebase Authentication password via the server Admin SDK endpoint.
+ * Resets a teacher's Firebase Authentication password via the server Admin SDK endpoint,
+ * falling back to the secondary client Auth session when the teacher's previous password is known.
  */
-export const resetTeacherPassword = async (targetUid, newPassword, institutionId = '') => {
+export const resetTeacherPassword = async (
+  targetUid,
+  newPassword,
+  institutionId = '',
+  fallbackCredentials = {}
+) => {
   const apiRes = await callAdminAuthApi({
     action: 'reset-password',
     targetUid,
@@ -234,6 +240,14 @@ export const resetTeacherPassword = async (targetUid, newPassword, institutionId
   });
 
   if (apiRes.fallbackToClient) {
+    if (fallbackCredentials?.email && fallbackCredentials?.oldPassword) {
+      await updateTeacherPassword(
+        String(fallbackCredentials.email).trim().toLowerCase(),
+        fallbackCredentials.oldPassword,
+        newPassword
+      );
+      return { ok: true, method: 'client-fallback', uid: targetUid };
+    }
     throw new Error(
       apiRes.serverMessage ||
         'Direct admin password reset requires FIREBASE_SERVICE_ACCOUNT_JSON configured on the server.'

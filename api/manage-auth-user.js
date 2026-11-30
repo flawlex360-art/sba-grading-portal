@@ -1,8 +1,21 @@
-import { initializeApp, cert, getApps } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import dns from 'node:dns';
+import { createSign, createVerify } from 'node:crypto';
+
+try {
+  dns.setDefaultResultOrder?.('ipv4first');
+} catch {
+  // Ignore on runtimes where DNS result order is locked.
+}
 
 const SENIOR_SUPER_USER_EMAIL = 'system@flawlex.com';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const ADMIN_OAUTH_SCOPES = [
+  'https://www.googleapis.com/auth/identitytoolkit',
+  'https://www.googleapis.com/auth/datastore',
+  'https://www.googleapis.com/auth/userinfo.email',
+].join(' ');
 
 /**
  * Parses Firebase Admin service account credentials from environment variables.
@@ -59,31 +72,433 @@ export function parseServiceAccountFromEnv(env = process.env) {
   return null;
 }
 
+function toBase64Url(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
+  return buf.toString('base64url');
+}
+
+function decodeJwtPart(b64UrlStr) {
+  const jsonStr = Buffer.from(String(b64UrlStr), 'base64url').toString('utf8');
+  return JSON.parse(jsonStr);
+}
+
+export function decodeFirestoreRestValue(val) {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('nullValue' in val) return null;
+  if ('mapValue' in val) {
+    return decodeFirestoreRestFields(val.mapValue?.fields || {});
+  }
+  if ('arrayValue' in val) {
+    return (val.arrayValue?.values || []).map(decodeFirestoreRestValue);
+  }
+  return undefined;
+}
+
+export function decodeFirestoreRestFields(fields = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields || {})) {
+    out[k] = decodeFirestoreRestValue(v);
+  }
+  return out;
+}
+
+function encodeFirestoreRestScalar(val) {
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number' && Number.isInteger(val)) return { integerValue: String(val) };
+  if (typeof val === 'number') return { doubleValue: val };
+  if (val === null) return { nullValue: null };
+  return { stringValue: String(val ?? '') };
+}
+
+export function mapIdentityToolkitError(rawMessage, fallbackStatus = 400) {
+  const msg = String(rawMessage || '').trim();
+  const upper = msg.toUpperCase();
+
+  let code = 'auth/internal-error';
+  let friendly = msg || 'Authentication service error.';
+
+  if (upper.includes('EMAIL_EXISTS')) {
+    code = 'auth/email-already-exists';
+    friendly = 'This email address is already in use by another account.';
+  } else if (upper.includes('USER_NOT_FOUND')) {
+    code = 'auth/user-not-found';
+    friendly = 'No user record corresponds to the provided identifier.';
+  } else if (upper.includes('WEAK_PASSWORD')) {
+    code = 'auth/weak-password';
+    friendly = 'Password must be at least 6 characters long.';
+  } else if (upper.includes('INVALID_PASSWORD')) {
+    code = 'auth/invalid-password';
+    friendly = 'Password must be a valid string of at least 6 characters.';
+  } else if (upper.includes('INVALID_EMAIL')) {
+    code = 'auth/invalid-email';
+    friendly = 'Please provide a valid email address.';
+  } else if (upper.includes('INVALID_ID_TOKEN') || upper.includes('TOKEN_EXPIRED')) {
+    code = 'auth/invalid-id-token';
+    friendly = 'Your administrator session expired. Please sign in again.';
+  }
+
+  const err = new Error(friendly);
+  err.code = code;
+  err.statusCode = fallbackStatus;
+  return err;
+}
+
+/**
+ * Zero-dependency REST implementation of Firebase Admin Auth + Firestore using built-in
+ * `node:crypto` + `fetch()`. Avoids bundling `@google-cloud/firestore` / `@grpc/grpc-js`,
+ * which fails at cold-start on Vercel ESM serverless functions (`FUNCTION_INVOCATION_FAILED`).
+ */
+export function createRestAdminServices(serviceAccount, { fetchImpl = fetch } = {}) {
+  const { projectId, clientEmail, privateKey } = serviceAccount;
+  let tokenCache = { accessToken: '', expiresAtMs: 0 };
+  let certCache = { certs: null, expiresAtMs: 0 };
+
+  async function getAccessToken() {
+    const nowMs = Date.now();
+    if (tokenCache.accessToken && nowMs < tokenCache.expiresAtMs) {
+      return tokenCache.accessToken;
+    }
+
+    const nowSec = Math.floor(nowMs / 1000);
+    const headerB64 = toBase64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claimsB64 = toBase64Url(
+      JSON.stringify({
+        iss: clientEmail,
+        scope: ADMIN_OAUTH_SCOPES,
+        aud: GOOGLE_TOKEN_URL,
+        iat: nowSec,
+        exp: nowSec + 3600,
+      })
+    );
+    const unsignedJwt = `${headerB64}.${claimsB64}`;
+    const signatureB64 = createSign('RSA-SHA256')
+      .update(unsignedJwt)
+      .end()
+      .sign(privateKey, 'base64url');
+    const assertion = `${unsignedJwt}.${signatureB64}`;
+
+    const res = await fetchImpl(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `grant_type=${encodeURIComponent(
+        'urn:ietf:params:oauth:grant-type:jwt-bearer'
+      )}&assertion=${encodeURIComponent(assertion)}`,
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json?.access_token) {
+      const err = new Error(
+        json?.error_description || json?.error || `OAuth2 token exchange failed (${res.status}).`
+      );
+      err.code = 'ADMIN_OAUTH_FAILED';
+      throw err;
+    }
+
+    const ttlSec = Math.max(60, Number(json.expires_in) || 3600);
+    tokenCache = {
+      accessToken: json.access_token,
+      expiresAtMs: nowMs + (ttlSec - 60) * 1000,
+    };
+    return tokenCache.accessToken;
+  }
+
+  async function getGooglePublicCerts(forceRefresh = false) {
+    const nowMs = Date.now();
+    if (!forceRefresh && certCache.certs && nowMs < certCache.expiresAtMs) {
+      return certCache.certs;
+    }
+    const res = await fetchImpl(GOOGLE_SECURETOKEN_CERTS_URL, {
+      method: 'GET',
+      signal: AbortSignal.timeout(10000),
+    });
+    const certs = await res.json().catch(() => null);
+    if (!res.ok || !certs || typeof certs !== 'object') {
+      const err = new Error('Unable to fetch Google public certificates for token verification.');
+      err.code = 'auth/internal-error';
+      throw err;
+    }
+    certCache = {
+      certs,
+      expiresAtMs: nowMs + 30 * 60 * 1000,
+    };
+    return certs;
+  }
+
+  async function callIdentityToolkit(endpointPath, body) {
+    const accessToken = await getAccessToken();
+    const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}${endpointPath}`;
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const rawMsg = json?.error?.message || `HTTP_${res.status}`;
+      throw mapIdentityToolkitError(rawMsg, res.status);
+    }
+    return json;
+  }
+
+  const authAdmin = {
+    async verifyIdToken(idToken, checkRevoked = true) {
+      const parts = String(idToken || '').split('.');
+      if (parts.length !== 3) {
+        const err = new Error('Malformed Firebase ID token.');
+        err.code = 'auth/invalid-id-token';
+        throw err;
+      }
+
+      let header;
+      let payload;
+      try {
+        header = decodeJwtPart(parts[0]);
+        payload = decodeJwtPart(parts[1]);
+      } catch {
+        const err = new Error('Invalid Firebase ID token encoding.');
+        err.code = 'auth/invalid-id-token';
+        throw err;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expectedIss = `https://securetoken.google.com/${projectId}`;
+      if (
+        header?.alg !== 'RS256' ||
+        !header?.kid ||
+        payload?.aud !== projectId ||
+        payload?.iss !== expectedIss ||
+        typeof payload?.sub !== 'string' ||
+        !payload.sub.trim() ||
+        Number(payload?.exp || 0) <= nowSec - 5
+      ) {
+        const err = new Error('Firebase ID token failed claims validation.');
+        err.code = 'auth/invalid-id-token';
+        throw err;
+      }
+
+      let certs = await getGooglePublicCerts(false);
+      let certPem = certs[header.kid];
+      if (!certPem) {
+        certs = await getGooglePublicCerts(true);
+        certPem = certs[header.kid];
+      }
+      if (!certPem) {
+        const err = new Error('Unknown signing key on Firebase ID token.');
+        err.code = 'auth/invalid-id-token';
+        throw err;
+      }
+
+      const signatureValid = createVerify('RSA-SHA256')
+        .update(`${parts[0]}.${parts[1]}`)
+        .end()
+        .verify(certPem, Buffer.from(parts[2], 'base64url'));
+
+      if (!signatureValid) {
+        const err = new Error('Invalid Firebase ID token signature.');
+        err.code = 'auth/invalid-id-token';
+        throw err;
+      }
+
+      if (!checkRevoked) {
+        return {
+          uid: payload.sub,
+          email: payload.email || '',
+        };
+      }
+
+      const lookup = await callIdentityToolkit('/accounts:lookup', {
+        localId: [payload.sub],
+      });
+      const userRecord = lookup?.users?.[0];
+      if (!userRecord || userRecord.disabled) {
+        const err = new Error('Administrator account is disabled or no longer exists.');
+        err.code = 'auth/user-disabled';
+        throw err;
+      }
+
+      const validSinceSec = Number(userRecord.validSince || 0);
+      const issuedAtSec = Number(payload.auth_time || payload.iat || 0);
+      if (validSinceSec > 0 && issuedAtSec > 0 && issuedAtSec + 5 < validSinceSec) {
+        const err = new Error('Firebase ID token has been revoked.');
+        err.code = 'auth/id-token-revoked';
+        throw err;
+      }
+
+      return {
+        uid: userRecord.localId || payload.sub,
+        email: userRecord.email || payload.email || '',
+      };
+    },
+
+    async createUser({ email, password, displayName }) {
+      const json = await callIdentityToolkit('/accounts', {
+        email,
+        password,
+        ...(displayName ? { displayName } : {}),
+      });
+      return {
+        uid: json.localId,
+        email: json.email || email,
+      };
+    },
+
+    async getUserByEmail(email) {
+      const json = await callIdentityToolkit('/accounts:lookup', {
+        email: [email],
+      });
+      const user = json?.users?.[0];
+      if (!user?.localId) {
+        const err = new Error('No user record corresponds to the provided email.');
+        err.code = 'auth/user-not-found';
+        throw err;
+      }
+      return {
+        uid: user.localId,
+        email: user.email || email,
+      };
+    },
+
+    async deleteUser(uid) {
+      await callIdentityToolkit('/accounts:delete', {
+        localId: uid,
+      });
+    },
+
+    async updateUser(uid, patch = {}) {
+      await callIdentityToolkit('/accounts:update', {
+        localId: uid,
+        ...(patch.password ? { password: patch.password } : {}),
+        ...(patch.displayName ? { displayName: patch.displayName } : {}),
+      });
+    },
+  };
+
+  const firestoreBaseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/(default)/documents`;
+
+  const dbAdmin = {
+    collection(colName) {
+      return {
+        doc(docId) {
+          return {
+            async get() {
+              const accessToken = await getAccessToken();
+              const url = `${firestoreBaseUrl}/${encodeURIComponent(colName)}/${encodeURIComponent(
+                docId
+              )}`;
+              const res = await fetchImpl(url, {
+                method: 'GET',
+                headers: { Authorization: `Bearer ${accessToken}` },
+                signal: AbortSignal.timeout(12000),
+              });
+              if (res.status === 404) {
+                return { exists: false, id: docId, data: () => undefined };
+              }
+              const json = await res.json().catch(() => ({}));
+              if (!res.ok) {
+                const err = new Error(
+                  json?.error?.message || `Firestore GET ${colName}/${docId} failed (${res.status}).`
+                );
+                err.code = 'FIRESTORE_ERROR';
+                throw err;
+              }
+              const decoded = decodeFirestoreRestFields(json.fields || {});
+              return { exists: true, id: docId, data: () => decoded };
+            },
+          };
+        },
+
+        where(field, _op, val) {
+          return {
+            limit(limitCount = 10) {
+              return {
+                async get() {
+                  const accessToken = await getAccessToken();
+                  const res = await fetchImpl(`${firestoreBaseUrl}:runQuery`, {
+                    method: 'POST',
+                    headers: {
+                      Authorization: `Bearer ${accessToken}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      structuredQuery: {
+                        from: [{ collectionId: colName }],
+                        where: {
+                          fieldFilter: {
+                            field: { fieldPath: field },
+                            op: 'EQUAL',
+                            value: encodeFirestoreRestScalar(val),
+                          },
+                        },
+                        limit: limitCount,
+                      },
+                    }),
+                    signal: AbortSignal.timeout(12000),
+                  });
+                  const rows = await res.json().catch(() => []);
+                  if (!res.ok || !Array.isArray(rows)) {
+                    const errMsg =
+                      rows?.error?.message || `Firestore query on ${colName} failed (${res.status}).`;
+                    const err = new Error(errMsg);
+                    err.code = 'FIRESTORE_ERROR';
+                    throw err;
+                  }
+                  const docs = rows
+                    .filter((r) => r && r.document)
+                    .map((r) => {
+                      const docName = String(r.document.name || '');
+                      const docId = docName.split('/').pop() || '';
+                      const decoded = decodeFirestoreRestFields(r.document.fields || {});
+                      return {
+                        id: docId,
+                        data: () => decoded,
+                      };
+                    });
+                  return {
+                    empty: docs.length === 0,
+                    docs,
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  return { authAdmin, dbAdmin };
+}
+
 let cachedServices = null;
+let cachedServiceKey = '';
 
 function defaultGetAdminServices() {
-  if (cachedServices) return cachedServices;
-
   const serviceAccount = parseServiceAccountFromEnv(process.env);
   if (!serviceAccount) {
     return null;
   }
 
-  const existingApp = getApps().find((a) => a.name === 'admin-auth-manager');
-  const adminApp =
-    existingApp ||
-    initializeApp(
-      {
-        credential: cert(serviceAccount),
-        projectId: serviceAccount.projectId,
-      },
-      'admin-auth-manager'
-    );
+  const key = `${serviceAccount.projectId}:${serviceAccount.clientEmail}`;
+  if (cachedServices && cachedServiceKey === key) {
+    return cachedServices;
+  }
 
-  cachedServices = {
-    authAdmin: getAuth(adminApp),
-    dbAdmin: getFirestore(adminApp),
-  };
+  cachedServices = createRestAdminServices(serviceAccount);
+  cachedServiceKey = key;
   return cachedServices;
 }
 
@@ -205,7 +620,9 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
 
     const idToken = getBearerToken(req);
     if (!idToken) {
-      return res.status(401).json({ ok: false, code: 'UNAUTHORIZED', error: 'Missing Authorization Bearer token.' });
+      return res
+        .status(401)
+        .json({ ok: false, code: 'UNAUTHORIZED', error: 'Missing Authorization Bearer token.' });
     }
 
     let caller;
@@ -224,7 +641,15 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
       });
     }
 
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    let body = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        body = {};
+      }
+    }
+    body = body && typeof body === 'object' ? body : {};
     const action = String(body.action || '').trim().toLowerCase();
 
     try {
@@ -238,7 +663,9 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
           return res.status(400).json({ ok: false, error: 'Please provide a valid email address.' });
         }
         if (cleanEmail === SENIOR_SUPER_USER_EMAIL) {
-          return res.status(403).json({ ok: false, error: 'Cannot create or overwrite system super account.' });
+          return res
+            .status(403)
+            .json({ ok: false, error: 'Cannot create or overwrite system super account.' });
         }
         if (password.length < 6) {
           return res.status(400).json({
@@ -316,10 +743,14 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
           return res.status(400).json({ ok: false, error: 'targetUid or email is required.' });
         }
         if (targetUid && targetUid === caller.uid) {
-          return res.status(400).json({ ok: false, error: 'You cannot delete your own active login account.' });
+          return res
+            .status(400)
+            .json({ ok: false, error: 'You cannot delete your own active login account.' });
         }
         if (targetEmail === SENIOR_SUPER_USER_EMAIL) {
-          return res.status(403).json({ ok: false, error: 'Cannot delete the Senior Super User account.' });
+          return res
+            .status(403)
+            .json({ ok: false, error: 'Cannot delete the Senior Super User account.' });
         }
 
         let resolvedTargetEmail = targetEmail;
@@ -327,8 +758,13 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
           const targetSnap = await services.dbAdmin.collection('teachers').doc(targetUid).get();
           const targetData = targetSnap.exists ? targetSnap.data() : null;
 
-          if (targetData?.isSeniorSuperUser === true || normalizeEmail(targetData?.email) === SENIOR_SUPER_USER_EMAIL) {
-            return res.status(403).json({ ok: false, error: 'Cannot delete a Senior Super User account.' });
+          if (
+            targetData?.isSeniorSuperUser === true ||
+            normalizeEmail(targetData?.email) === SENIOR_SUPER_USER_EMAIL
+          ) {
+            return res
+              .status(403)
+              .json({ ok: false, error: 'Cannot delete a Senior Super User account.' });
           }
 
           if (caller.role === 'super_admin') {
@@ -383,7 +819,10 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
         if (!deletedFromAuth && resolvedTargetEmail) {
           try {
             const byEmail = await services.authAdmin.getUserByEmail(resolvedTargetEmail);
-            if (byEmail.uid !== caller.uid && normalizeEmail(byEmail.email) !== SENIOR_SUPER_USER_EMAIL) {
+            if (
+              byEmail.uid !== caller.uid &&
+              normalizeEmail(byEmail.email) !== SENIOR_SUPER_USER_EMAIL
+            ) {
               await services.authAdmin.deleteUser(byEmail.uid);
               deletedFromAuth = true;
               resolvedDeletedUid = byEmail.uid;
@@ -427,14 +866,21 @@ export function createManageAuthUserHandler({ getServices = defaultGetAdminServi
           targetData?.isSeniorSuperUser === true ||
           normalizeEmail(targetData?.email) === SENIOR_SUPER_USER_EMAIL
         ) {
-          return res.status(403).json({ ok: false, error: 'Cannot reset Senior Super User password via this endpoint.' });
+          return res.status(403).json({
+            ok: false,
+            error: 'Cannot reset Senior Super User password via this endpoint.',
+          });
         }
         if (caller.role === 'super_admin') {
           if (String(targetData?.institutionId || '').trim() !== caller.institutionId) {
-            return res.status(403).json({ ok: false, error: 'Cannot reset passwords for another institution.' });
+            return res
+              .status(403)
+              .json({ ok: false, error: 'Cannot reset passwords for another institution.' });
           }
           if (targetData?.isAdmin === true) {
-            return res.status(403).json({ ok: false, error: 'Cannot reset administrator passwords here.' });
+            return res
+              .status(403)
+              .json({ ok: false, error: 'Cannot reset administrator passwords here.' });
           }
         }
 

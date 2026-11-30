@@ -601,7 +601,15 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
           setSavingEdit(false);
           return;
         }
-        await resetTeacherPassword(selectedTeacher.uid, trimmedNewPass, institution?.id || '');
+        await resetTeacherPassword(
+          selectedTeacher.uid,
+          trimmedNewPass,
+          institution?.id || '',
+          {
+            email: selectedTeacher.email || '',
+            oldPassword: selectedTeacher.authPass || '',
+          }
+        );
       }
 
       // 2. Update teachers/{uid} doc
@@ -614,7 +622,8 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         name: finalEditName,
         assignedClass: editClass,
         level: resolvedEditLevel,
-        subjects: finalEditSubjects
+        subjects: finalEditSubjects,
+        ...(trimmedNewPass ? { authPass: trimmedNewPass } : {})
       }, { merge: true });
 
       // 3. Update schools/{uid} metadata doc without overwriting nested terms/grades
