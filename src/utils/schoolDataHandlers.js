@@ -26,6 +26,8 @@ import {
   getParentReportDocId,
   partitionExpiredReportLinks,
   resolveHeadTeacherName,
+  isPlaceholderTeacherName,
+  resolveSyncedTeacherName,
 } from './parentReportHelpers.js';
 
 export {
@@ -35,6 +37,8 @@ export {
   DEFAULT_JHS_SUBJECT_MAP,
   resolveSchoolLevel,
   resolveHeadTeacherName,
+  isPlaceholderTeacherName,
+  resolveSyncedTeacherName,
 };
 
 /**

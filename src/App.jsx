@@ -32,6 +32,8 @@ import {
   buildAccessibleClasses,
   resolveActiveTeacherSubjects,
   resolveHeadTeacherName,
+  isPlaceholderTeacherName,
+  resolveSyncedTeacherName,
   saveStudentReportTransaction,
   saveParentContactsTransaction,
   cleanupExpiredParentReportsInDoc,
@@ -623,8 +625,14 @@ export default function App() {
         rosterVersionRef.current = currentVer;
         
         const effectiveInst = fetchedInstData || institution;
+        const resolvedOwnTeacherName = !isSubTeacherForThisClass
+          ? resolveSyncedTeacherName(currentProf?.name, data.metadata?.teacherName)
+          : String(data.metadata?.teacherName || '').trim();
         const mergedMetadata = {
           ...(data.metadata || {}),
+          teacherName: !isPlaceholderTeacherName(resolvedOwnTeacherName)
+            ? resolvedOwnTeacherName
+            : (isPlaceholderTeacherName(data.metadata?.teacherName) ? '' : String(data.metadata?.teacherName || '').trim()),
           classLevel: chosenClass?.className || data.metadata?.classLevel || currentProf?.assignedClass || "BS. 7",
           schoolName: effectiveInst?.schoolName || data.metadata?.schoolName || "School Name",
           academicYear: effectiveInst?.academicYear || data.metadata?.academicYear || "2026/2027",
@@ -632,6 +640,17 @@ export default function App() {
           level: resolveSchoolLevel(data.metadata?.classLevel || activeClassEntry?.className || currentProf?.assignedClass || '', currentProf?.level || data.metadata?.level)
         };
         setMetadata(mergedMetadata);
+
+        // Self-heal teachers/{uid}.name if teacher previously saved their name in schools/{uid}.metadata
+        if (
+          !isSubTeacherForThisClass &&
+          (!authUid || uid === authUid) &&
+          !isPlaceholderTeacherName(resolvedOwnTeacherName) &&
+          resolvedOwnTeacherName !== String(currentProf?.name || '').trim()
+        ) {
+          setUserProfile((prev) => (prev ? { ...prev, name: resolvedOwnTeacherName } : prev));
+          updateDoc(doc(db, "teachers", uid), { name: resolvedOwnTeacherName }).catch(() => {});
+        }
         setStudents(activeTermData.students || []);
         studentsRef.current = activeTermData.students || [];
         setGrades(activeTermData.grades || {});
@@ -850,8 +869,10 @@ export default function App() {
   const handleSaveMetadata = async (newMeta) => {
     if (isSubjectTeacherMode) return;
     const lockedHeadTeacherName = resolveHeadTeacherName(institution, metadata);
+    const cleanTeacherName = String(newMeta?.teacherName || '').trim();
     const sanitizedMeta = {
       ...(newMeta || {}),
+      teacherName: cleanTeacherName,
       headTeacherName: lockedHeadTeacherName,
     };
     setMetadata(sanitizedMeta);
@@ -859,6 +880,14 @@ export default function App() {
     if (currentUser && targetDocId) {
       try {
         await setDoc(doc(db, "schools", targetDocId), { metadata: sanitizedMeta }, { merge: true });
+        if (
+          targetDocId === currentUser.uid &&
+          cleanTeacherName &&
+          !isPlaceholderTeacherName(cleanTeacherName)
+        ) {
+          setUserProfile((prev) => (prev ? { ...prev, name: cleanTeacherName } : prev));
+          await setDoc(doc(db, "teachers", currentUser.uid), { name: cleanTeacherName }, { merge: true });
+        }
       } catch (e) {
         console.error("Metadata sync error:", e);
       }

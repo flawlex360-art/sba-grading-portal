@@ -83,6 +83,40 @@ export function resolveHeadTeacherName(institution, metadata) {
 }
 
 /**
+ * Returns true when a teacher display name is empty or a default placeholder
+ * generated when a Headteacher creates an account without typing a name.
+ * @param {string|null|undefined} rawName
+ * @returns {boolean}
+ */
+export function isPlaceholderTeacherName(rawName) {
+  const clean = String(rawName || '').trim().toLowerCase();
+  return !clean || clean === 'new teacher' || clean === 'teacher';
+}
+
+/**
+ * Resolves the authoritative display name for a Class Teacher across
+ * `teachers/{uid}.name` and `schools/{uid}.metadata.teacherName`.
+ * Prefers any real (non-placeholder) name entered by the teacher or admin in
+ * class metadata so names entered on the Teacher Home tab immediately reflect
+ * back on the Headteacher and Senior Super User portals.
+ * @param {string|null|undefined} teacherDocName
+ * @param {string|null|undefined} schoolMetaTeacherName
+ * @returns {string}
+ */
+export function resolveSyncedTeacherName(teacherDocName, schoolMetaTeacherName) {
+  const docName = String(teacherDocName || '').trim();
+  const metaName = String(schoolMetaTeacherName || '').trim();
+
+  if (metaName && !isPlaceholderTeacherName(metaName)) {
+    return metaName;
+  }
+  if (docName && !isPlaceholderTeacherName(docName)) {
+    return docName;
+  }
+  return docName || 'New Teacher';
+}
+
+/**
  * Builds the canonical parent report URL included in SMS messages.
  * @param {string} token
  * @param {string} [origin]

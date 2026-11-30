@@ -32,6 +32,8 @@ import {
   buildTeacherSubjectInfo,
   buildClassTermMetadata,
   resolveHeadTeacherName,
+  isPlaceholderTeacherName,
+  resolveSyncedTeacherName,
   normalizeGatewayConfig,
   saveStudentReportTransaction,
   saveParentContactsTransaction,
@@ -159,11 +161,11 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
       const q = query(collection(db, "teachers"), where("institutionId", "==", institution.id));
       const snap = await getDocs(q);
       const list = [];
-      snap.forEach(doc => {
-        const data = doc.data();
+      snap.forEach(teacherDoc => {
+        const data = teacherDoc.data();
 
         // Incomplete / Corrupted Record Guard
-        if (!data.email || !data.name) return;
+        if (!data.email) return;
 
         // Strict Tenant Boundary Guard: Document institutionId MUST match institution.id
         if (data.institutionId !== institution.id) return;
@@ -177,9 +179,39 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
                              data.assignedClass === 'System';
 
         if (!isNotTeacher) {
-          list.push({ uid: doc.id, ...data });
+          list.push({ uid: teacherDoc.id, ...data, name: data.name || 'New Teacher' });
         }
       });
+
+      // Hydrate & self-heal teacher names from schools/{uid}.metadata.teacherName so names
+      // entered by teachers on their Home tab always show on the Headteacher's portal
+      const classTeachers = list.filter(
+        (t) => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
+      );
+      if (classTeachers.length > 0) {
+        const schoolSnaps = await Promise.allSettled(
+          classTeachers.map((t) => getDoc(doc(db, "schools", t.uid)))
+        );
+        const backfillWrites = [];
+        classTeachers.forEach((t, idx) => {
+          const res = schoolSnaps[idx];
+          if (res?.status !== 'fulfilled' || !res.value?.exists()) return;
+          const schoolData = res.value.data();
+          const resolvedName = resolveSyncedTeacherName(t.name, schoolData?.metadata?.teacherName);
+          if (resolvedName !== String(t.name || '').trim()) {
+            t.name = resolvedName;
+            if (!isPlaceholderTeacherName(resolvedName)) {
+              backfillWrites.push(
+                updateDoc(doc(db, "teachers", t.uid), { name: resolvedName }).catch(() => {})
+              );
+            }
+          }
+        });
+        if (backfillWrites.length > 0) {
+          Promise.allSettled(backfillWrites);
+        }
+      }
+
       list.sort((a,b) => new Date(b.createdDate) - new Date(a.createdDate));
       setTeachers(list);
     } catch (err) {
@@ -539,7 +571,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
     const teacherClass = teacher.assignedClass || 'BS. 7';
     const resolvedEditLevel = resolveSchoolLevel(teacherClass, teacher.level);
     setSelectedTeacher(teacher);
-    setEditName(teacher.name === 'New Teacher' ? '' : (teacher.name || ''));
+    setEditName(isPlaceholderTeacherName(teacher.name) ? '' : (teacher.name || ''));
     setEditClass(teacherClass);
     setEditLevel(resolvedEditLevel);
     const defaultSubs = getDefaultSubjectsListForLevel(resolvedEditLevel);
@@ -812,7 +844,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
       // 3. Initialize default school database template in Firestore 'schools'
       const schoolDocRef = doc(db, "schools", teacherUid);
       await setDoc(schoolDocRef, getInitialSchoolData(
-        finalName,
+        name.trim(),
         assignedClass,
         institution ? institution.schoolName : schoolName.trim(),
         district.trim(),

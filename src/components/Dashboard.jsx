@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Save, School, Calendar, Users, Award, Percent, Check } from 'lucide-react';
 import { resolveSchoolLevel, SCHOOL_LEVELS } from '../constants/curriculum';
-import { resolveHeadTeacherName } from '../utils/schoolDataHandlers';
+import { resolveHeadTeacherName, isPlaceholderTeacherName } from '../utils/schoolDataHandlers';
 
 export default function Dashboard({ metadata, institution, onSave, onStartNewYear, onExportYearlyData, students, computedResults, teacherSubjects, isReadOnly, viewingTerm }) {
-  const [formData, setFormData] = useState({ ...metadata });
+  const normalizeEditableMeta = (meta) => ({
+    ...(meta || {}),
+    teacherName: isPlaceholderTeacherName(meta?.teacherName) ? '' : (meta?.teacherName || ''),
+  });
+  const [formData, setFormData] = useState(() => normalizeEditableMeta(metadata));
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -12,7 +16,7 @@ export default function Dashboard({ metadata, institution, onSave, onStartNewYea
   const [newYearInput, setNewYearInput] = useState('');
 
   useEffect(() => {
-    setFormData({ ...metadata });
+    setFormData(normalizeEditableMeta(metadata));
   }, [metadata]);
 
   const handleChange = (e) => {

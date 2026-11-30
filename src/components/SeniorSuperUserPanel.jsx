@@ -19,6 +19,7 @@ import {
   deriveKgAreaRatingFromIndicators,
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
+import { isPlaceholderTeacherName, resolveSyncedTeacherName } from '../utils/schoolDataHandlers';
 
 function CrestUploadInput({ value, onChange, compact = false }) {
   const [processing, setProcessing] = useState(false);
@@ -127,6 +128,30 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
       const teacherSnap = await getDocs(collection(db, "teachers"));
       const allTeachers = [];
       teacherSnap.forEach(d => allTeachers.push({ uid: d.id, ...d.data() }));
+
+      // Backfill placeholder teacher names from their class metadata so Senior Super User sees entered names too
+      const placeholderTeachers = allTeachers.filter(
+        (t) =>
+          !t.isAdmin &&
+          !t.isSeniorSuperUser &&
+          t.role !== 'subject_teacher' &&
+          t.assignedClass !== 'Subject Teacher' &&
+          isPlaceholderTeacherName(t.name)
+      );
+      if (placeholderTeachers.length > 0) {
+        const sSnaps = await Promise.allSettled(
+          placeholderTeachers.map((t) => getDoc(doc(db, "schools", t.uid)))
+        );
+        placeholderTeachers.forEach((t, idx) => {
+          const res = sSnaps[idx];
+          if (res?.status !== 'fulfilled' || !res.value?.exists()) return;
+          const resolvedName = resolveSyncedTeacherName(t.name, res.value.data()?.metadata?.teacherName);
+          if (!isPlaceholderTeacherName(resolvedName) && resolvedName !== t.name) {
+            t.name = resolvedName;
+            updateDoc(doc(db, "teachers", t.uid), { name: resolvedName }).catch(() => {});
+          }
+        });
+      }
 
       snap.forEach(d => {
         const instData = { id: d.id, ...d.data() };
@@ -435,7 +460,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                 academicYear,
                 term: termToArchive,
                 teacherId: teacherUid,
-                teacherName: tData.name,
+                teacherName: resolveSyncedTeacherName(tData.name, sData.metadata?.teacherName),
                 subList: activeSubList,
                 grades: termData.grades || {},
                 students: termData.students || [],
