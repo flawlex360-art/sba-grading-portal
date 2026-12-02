@@ -108,14 +108,21 @@ export function ReportSignaturesBlock({
   headTeacherName = '',
   compact = false,
 }) {
+  const rawTeacher = String(teacherName || '').trim();
+  const displayTeacherName =
+    rawTeacher && rawTeacher.toLowerCase() !== 'new teacher'
+      ? rawTeacher.toUpperCase()
+      : '';
+  const displayHeadTeacherName = String(headTeacherName || '').trim().toUpperCase();
+
   return (
     <div className={`break-inside-avoid ${compact ? 'pt-1' : 'pt-2'}`}>
       <div className="grid grid-cols-2 gap-10 text-center uppercase">
         <div className={`${compact ? 'pt-4' : 'pt-6'} space-y-0.5`}>
           <div className="border-t-[1.5px] border-black pt-1 mx-auto max-w-[235px]" />
           <div className="text-[12.5px] font-bold text-black tracking-wide">{teacherLabel}</div>
-          {teacherName && (
-            <div className="text-[13.5px] text-black capitalize font-semibold">{teacherName}</div>
+          {displayTeacherName && (
+            <div className="text-[13.5px] text-black uppercase font-semibold">{displayTeacherName}</div>
           )}
         </div>
         <div className={`${compact ? 'pt-4' : 'pt-6'} space-y-0.5`}>
@@ -123,8 +130,8 @@ export function ReportSignaturesBlock({
           <div className="text-[12.5px] font-bold text-black tracking-wide">
             Headteacher&apos;s Signature
           </div>
-          {headTeacherName && (
-            <div className="text-[13.5px] text-black capitalize font-semibold">{headTeacherName}</div>
+          {displayHeadTeacherName && (
+            <div className="text-[13.5px] text-black uppercase font-semibold">{displayHeadTeacherName}</div>
           )}
         </div>
       </div>

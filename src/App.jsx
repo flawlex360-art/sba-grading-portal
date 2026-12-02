@@ -266,13 +266,13 @@ export default function App() {
             <div class="sig-block">
               <div class="sig-line"></div>
               <div class="sig-title">Class Teacher</div>
-              <div class="sig-sub">${metadata?.teacherName || ''}</div>
+              <div class="sig-sub">${String(metadata?.teacherName || '').trim().toUpperCase()}</div>
               <div class="sig-sub">Signature & Date</div>
             </div>
             <div class="sig-block">
               <div class="sig-line"></div>
               <div class="sig-title">Headmaster</div>
-              <div class="sig-sub">${resolveHeadTeacherName(institution, metadata)}</div>
+              <div class="sig-sub">${resolveHeadTeacherName(institution, metadata).toUpperCase()}</div>
               <div class="sig-sub">Signature, Date & Stamp</div>
             </div>
           </div>
