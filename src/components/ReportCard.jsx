@@ -1,5 +1,5 @@
 import React from 'react';
-import { getOrdinalSuffix, resolveEffectiveParentAdvisory } from '../utils/calculations';
+import { getOrdinalSuffix, resolveEffectiveParentAdvisory, computeJhsBeceAggregate } from '../utils/calculations';
 import { resolveSchoolLevel, SCHOOL_LEVELS } from '../constants/curriculum';
 import { resolveHeadTeacherName } from '../utils/schoolDataHandlers';
 import KgReportCard from './KgReportCard';
@@ -93,6 +93,15 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
     isKgMode: false,
   });
   const advisoryNote = advisoryInfo.text;
+
+  const isJhsReport =
+    resolveSchoolLevel(metadata?.classLevel, metadata?.level) === SCHOOL_LEVELS.JHS;
+  const jhsAggregate = isJhsReport
+    ? computeJhsBeceAggregate(
+        result.subjects,
+        subjects.map((s) => s.key)
+      )
+    : null;
   
   const isExtraCompact = subjects.length >= 12;
   const isCompactTable = subjects.length >= 11;
@@ -251,22 +260,47 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
           </div>
 
           {/* 4. Totals Summary Strip */}
-          <div className="grid grid-cols-2 gap-6 text-[14px] font-semibold border-[1.5px] border-black rounded bg-zinc-50 px-3.5 py-1.5">
-            <div className="flex gap-2 items-baseline">
-              <span className="text-black font-bold uppercase whitespace-nowrap shrink-0">Overall Score:</span>
-              <span className="font-bold text-[15px] text-black">
-                {result.overallTotal.toFixed(1)}{' '}
-                <span className="font-normal text-[13.5px] text-black">OUT OF {maxScore}</span>
-              </span>
+          {isJhsReport ? (
+            <div className="flex items-center justify-between gap-4 text-[13.5px] font-semibold border-[1.5px] border-black rounded bg-zinc-50 px-3.5 py-1.5">
+              <div className="flex gap-1.5 items-baseline whitespace-nowrap">
+                <span className="text-black font-bold uppercase shrink-0">Overall Score:</span>
+                <span className="font-bold text-[15px] text-black tabular-nums">
+                  {result.overallTotal.toFixed(1)}{' '}
+                  <span className="font-normal text-[13px] text-black">OUT OF {maxScore}</span>
+                </span>
+              </div>
+              <div className="flex gap-1.5 items-baseline whitespace-nowrap border-x border-zinc-400 px-4">
+                <span className="text-black font-bold uppercase shrink-0">Aggregate:</span>
+                <span className="font-bold text-[15px] text-black tabular-nums">
+                  {jhsAggregate.formatted}
+                </span>
+              </div>
+              <div className="flex gap-1.5 items-baseline whitespace-nowrap">
+                <span className="text-black font-bold uppercase shrink-0">Attendance:</span>
+                <span className="font-bold text-[15px] text-black tabular-nums">
+                  {student.attendance || 0}{' '}
+                  <span className="font-normal text-[13px] text-black">OUT OF {overallMax}</span>
+                </span>
+              </div>
             </div>
-            <div className="flex gap-2 items-baseline">
-              <span className="text-black font-bold uppercase whitespace-nowrap shrink-0">Attendance:</span>
-              <span className="font-bold text-[15px] text-black">
-                {student.attendance || 0}{' '}
-                <span className="font-normal text-[13.5px] text-black">OUT OF {overallMax}</span>
-              </span>
+          ) : (
+            <div className="grid grid-cols-2 gap-6 text-[14px] font-semibold border-[1.5px] border-black rounded bg-zinc-50 px-3.5 py-1.5">
+              <div className="flex gap-2 items-baseline">
+                <span className="text-black font-bold uppercase whitespace-nowrap shrink-0">Overall Score:</span>
+                <span className="font-bold text-[15px] text-black">
+                  {result.overallTotal.toFixed(1)}{' '}
+                  <span className="font-normal text-[13.5px] text-black">OUT OF {maxScore}</span>
+                </span>
+              </div>
+              <div className="flex gap-2 items-baseline">
+                <span className="text-black font-bold uppercase whitespace-nowrap shrink-0">Attendance:</span>
+                <span className="font-bold text-[15px] text-black">
+                  {student.attendance || 0}{' '}
+                  <span className="font-normal text-[13.5px] text-black">OUT OF {overallMax}</span>
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* 5. Conduct, Interest & Class Teacher's Remarks (Large & Parent-Readable on Page 1) */}

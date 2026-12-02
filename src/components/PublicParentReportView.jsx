@@ -278,32 +278,49 @@ export default function PublicParentReportView({ token }) {
                 </p>
               </div>
             </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2.5 p-4 border-b border-slate-100">
-              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-center">
-                <p className="text-[11px] font-medium text-slate-500">Overall Total</p>
-                <p className="text-lg sm:text-xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
-                  {report.overallTotal !== null && report.overallTotal !== undefined
-                    ? report.overallTotal
-                    : '-'}
-                </p>
+          ) : (() => {
+            const showJhsAggregate =
+              resolveSchoolLevel(report.className) === SCHOOL_LEVELS.JHS &&
+              Boolean(report.aggregateFormatted && report.aggregateFormatted !== '—');
+            return (
+              <div
+                className={`grid gap-2.5 p-4 border-b border-slate-100 ${
+                  showJhsAggregate ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                }`}
+              >
+                <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-center">
+                  <p className="text-[11px] font-medium text-slate-500">Overall Total</p>
+                  <p className="text-lg sm:text-xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                    {report.overallTotal !== null && report.overallTotal !== undefined
+                      ? report.overallTotal
+                      : '-'}
+                  </p>
+                </div>
+                {showJhsAggregate && (
+                  <div className="rounded-xl bg-indigo-50/70 border border-indigo-200/80 p-3 text-center">
+                    <p className="text-[11px] font-medium text-indigo-700">Aggregate</p>
+                    <p className="text-lg sm:text-xl font-extrabold text-indigo-900 mt-0.5 tabular-nums">
+                      {report.aggregateFormatted}
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 text-center">
+                  <p className="text-[11px] font-medium text-emerald-700">Average</p>
+                  <p className="text-lg sm:text-xl font-extrabold text-emerald-800 mt-0.5 tabular-nums">
+                    {report.average !== null && report.average !== undefined
+                      ? `${report.average}%`
+                      : '-'}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3 text-center">
+                  <p className="text-[11px] font-medium text-amber-800">Position</p>
+                  <p className="text-lg sm:text-xl font-extrabold text-amber-900 mt-0.5">
+                    {report.overallRank || '-'}
+                  </p>
+                </div>
               </div>
-              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 text-center">
-                <p className="text-[11px] font-medium text-emerald-700">Average</p>
-                <p className="text-lg sm:text-xl font-extrabold text-emerald-800 mt-0.5 tabular-nums">
-                  {report.average !== null && report.average !== undefined
-                    ? `${report.average}%`
-                    : '-'}
-                </p>
-              </div>
-              <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3 text-center">
-                <p className="text-[11px] font-medium text-amber-800">Position</p>
-                <p className="text-lg sm:text-xl font-extrabold text-amber-900 mt-0.5">
-                  {report.overallRank || '-'}
-                </p>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Subject / Learning Area Breakdown */}
           <div className="px-4 py-4 space-y-3">

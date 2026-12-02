@@ -8,6 +8,7 @@ import {
 import { calculateAgeFromDob } from './rosterHelpers.js';
 import { getDirectImageUrl } from './crestHelpers.js';
 import { resolveEffectiveParentAdvisory } from './advisoryEngine.js';
+import { computeJhsBeceAggregate } from './calculations.js';
 
 export { getDirectImageUrl };
 
@@ -269,6 +270,9 @@ export function buildParentReportSnapshot({
     isKgMode,
   });
 
+  const isJhsMode = !isKgMode && resolveSchoolLevel(className, metadata?.level) === SCHOOL_LEVELS.JHS;
+  const aggInfo = isJhsMode ? computeJhsBeceAggregate(learner?.subjects || {}) : null;
+
   return {
     isParentReportSnapshot: true,
     version: 1,
@@ -305,6 +309,8 @@ export function buildParentReportSnapshot({
     overallRank: isKgMode
       ? '—'
       : String(learner?.overallRank || learner?.position || '-').trim() || '-',
+    aggregate: aggInfo ? aggInfo.aggregate : null,
+    aggregateFormatted: aggInfo ? aggInfo.formatted : '',
     attendance: learner?.attendance !== undefined && learner?.attendance !== null ? String(learner.attendance) : '',
     conduct: String(learner?.conduct || '').trim(),
     interest: String(learner?.interest || '').trim(),

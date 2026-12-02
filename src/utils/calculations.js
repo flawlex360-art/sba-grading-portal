@@ -266,6 +266,8 @@ export function computeClassResults(students, gradesStore, subjects, subjectMap,
     }
   });
 
+  const isJhsMode = resolveSchoolLevel(options?.classLevel, options?.level) === SCHOOL_LEVELS.JHS;
+
   // Apply overall ranks
   studentList.forEach(s => {
     s.overallRank = getOrdinalSuffix(overallRanks[s.sn]);
@@ -279,10 +281,116 @@ export function computeClassResults(students, gradesStore, subjects, subjectMap,
       sub.scaledExam = Math.round(sub.scaledExam * 10) / 10;
       sub.total = Math.round(sub.total * 10) / 10;
     });
+
+    if (isJhsMode) {
+      const agg = computeJhsBeceAggregate(s.subjects, subjects);
+      s.aggregate = agg.aggregate;
+      s.aggregateFormatted = agg.formatted;
+    }
   });
 
   // Return list sorted by S/N (matching Excel roster ordering)
   return studentList.sort((a, b) => a.sn - b.sn);
+}
+
+function isJhsCoreSubjectName(subName = '') {
+  const clean = String(subName || '').trim();
+  return (
+    /\benglish\b|^eng\.?\s*lang/i.test(clean) ||
+    /\bmath/i.test(clean) ||
+    /\bscience\b/i.test(clean) ||
+    /\bsocial\s*studies\b|^social$/i.test(clean)
+  );
+}
+
+/**
+ * Computes WAEC/GES BECE Aggregate (4 Core + Best 2 Electives) for a JHS learner.
+ * Core: English Language, Mathematics, Science, Social Studies (compulsory).
+ * Best 2: lowest 2 numeric grades (1..9) among remaining elective subjects.
+ * Returns `—` (`aggregate: null`) when marks are unentered or incomplete so blank
+ * / partially uploaded gradebooks never display a misleading aggregate.
+ */
+export function computeJhsBeceAggregate(subjectsObj = {}, classSubjectNames = []) {
+  const safeSubjects = subjectsObj && typeof subjectsObj === 'object' ? subjectsObj : {};
+  const orderedNames =
+    Array.isArray(classSubjectNames) && classSubjectNames.length > 0
+      ? [...new Set(classSubjectNames.map((n) => String(n || '').trim()).filter(Boolean))]
+      : Object.keys(safeSubjects);
+
+  const entries = orderedNames.map((subName) => {
+    const raw = safeSubjects[subName] || {};
+    const total = Number(raw.total) || 0;
+    const scaledSba = Number(raw.scaledSba) || 0;
+    const scaledExam = Number(raw.scaledExam) || 0;
+    const isRecorded = total > 0 || scaledSba > 0 || scaledExam > 0;
+    const parsedGrade = Number.parseInt(String(raw.grade ?? '').trim(), 10);
+    const numericGrade =
+      Number.isInteger(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 9
+        ? parsedGrade
+        : Number.parseInt(calculateGrade(total).grade, 10) || 9;
+
+    return {
+      name: subName,
+      total,
+      isRecorded,
+      numericGrade,
+      isCore: isJhsCoreSubjectName(subName),
+    };
+  });
+
+  const coreEntries = entries.filter((e) => e.isCore);
+  const electiveEntries = entries.filter((e) => !e.isCore);
+
+  const recordedCount = entries.filter((e) => e.isRecorded).length;
+  const recordedCoreCount = coreEntries.filter((e) => e.isRecorded).length;
+  const recordedElectiveCount = electiveEntries.filter((e) => e.isRecorded).length;
+
+  const emptyResult = {
+    aggregate: null,
+    formatted: '—',
+    isComplete: false,
+    coreGrades: [],
+    bestTwoElectives: [],
+  };
+
+  if (
+    recordedCount === 0 ||
+    (recordedCount < 6 &&
+      (recordedCoreCount < Math.min(4, coreEntries.length) || recordedElectiveCount < 2))
+  ) {
+    return emptyResult;
+  }
+
+  if (coreEntries.length < 4 || electiveEntries.length < 2) {
+    return emptyResult;
+  }
+
+  const chosenCore = coreEntries.slice(0, 4);
+  const candidateElectives =
+    recordedElectiveCount >= 2 ? electiveEntries.filter((e) => e.isRecorded) : electiveEntries;
+
+  const sortedElectives = [...candidateElectives].sort((a, b) => {
+    if (a.isRecorded !== b.isRecorded) return a.isRecorded ? -1 : 1;
+    if (a.numericGrade !== b.numericGrade) return a.numericGrade - b.numericGrade;
+    return b.total - a.total;
+  });
+
+  const bestTwoElectives = sortedElectives.slice(0, 2);
+  if (bestTwoElectives.length < 2) {
+    return emptyResult;
+  }
+
+  const coreSum = chosenCore.reduce((sum, item) => sum + item.numericGrade, 0);
+  const bestTwoSum = bestTwoElectives.reduce((sum, item) => sum + item.numericGrade, 0);
+  const aggregate = coreSum + bestTwoSum;
+
+  return {
+    aggregate,
+    formatted: String(aggregate).padStart(2, '0'),
+    isComplete: true,
+    coreGrades: chosenCore.map((c) => ({ name: c.name, grade: c.numericGrade })),
+    bestTwoElectives: bestTwoElectives.map((e) => ({ name: e.name, grade: e.numericGrade })),
+  };
 }
 
 /**
