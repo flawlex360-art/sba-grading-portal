@@ -143,9 +143,14 @@ export function ReportSignaturesBlock({
  * Consistent bottom footer showing portal attribution and current page number out of 2.
  */
 export function ReportPageFooter({ pageNum, totalPages = 2 }) {
+  const showAttribution = pageNum !== 1;
   return (
-    <div className="flex items-center justify-between text-[10.5px] text-zinc-700 mt-1.5 border-t border-zinc-300 pt-1 italic">
-      <span>Madifor Technologies (0592664865)</span>
+    <div
+      className={`flex items-center ${
+        showAttribution ? 'justify-between' : 'justify-end'
+      } text-[10.5px] text-zinc-700 mt-1.5 border-t border-zinc-300 pt-1 italic`}
+    >
+      {showAttribution && <span>Madifor Technologies (0592664865)</span>}
       <span className="font-semibold not-italic text-black">
         Page {pageNum} of {totalPages}
       </span>
