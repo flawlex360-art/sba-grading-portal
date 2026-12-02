@@ -6,7 +6,7 @@ import {
   getKgProficiencyMeta,
   normalizeKgRatingCode,
 } from '../constants/curriculum';
-import { generateKgParentAdvisory } from '../utils/calculations';
+import { resolveEffectiveParentAdvisory } from '../utils/calculations';
 import { calculateAgeFromDob } from '../utils/rosterHelpers';
 import { resolveHeadTeacherName } from '../utils/schoolDataHandlers';
 import SchoolCrestImage from './SchoolCrestImage';
@@ -64,19 +64,15 @@ export default function KgReportCard({
   const termDisplayMap = { 'Term 1': 'ONE', 'Term 2': 'TWO', 'Term 3': 'THREE' };
   const displayTerm = termDisplayMap[viewingTerm] || viewingTerm || metadata.term || '';
 
-  const litRating =
-    result.subjects?.['Language & Literacy']?.rating ||
-    Object.values(result.subjects || {})[0]?.rating ||
-    '';
-  const numRating =
-    result.subjects?.['Numeracy']?.rating ||
-    Object.values(result.subjects || {})[1]?.rating ||
-    '';
-
-  const advisoryNote =
-    student.parentAdvisoryNote !== undefined && student.parentAdvisoryNote !== ''
-      ? student.parentAdvisoryNote
-      : generateKgParentAdvisory(student.name, litRating, numRating);
+  const advisoryInfo = resolveEffectiveParentAdvisory({
+    student,
+    result,
+    metadata,
+    teacherSubjects: areas,
+    viewingTerm,
+    isKgMode: true,
+  });
+  const advisoryNote = advisoryInfo.text;
 
   const socialHabits = student.socialHabits && typeof student.socialHabits === 'object' ? student.socialHabits : {};
 
@@ -333,7 +329,7 @@ export default function KgReportCard({
                 Early Learning Home Advisory
               </span>
               <span className="text-[11.5px] font-bold text-zinc-700 uppercase">
-                Language &amp; Literacy &bull; Numeracy &bull; Play-Based Support
+                {advisoryInfo.diagnosticSubtitle}
               </span>
             </div>
 

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Save, Printer, User, Search, ChevronRight, FileCheck, Check } from 'lucide-react';
 import ReportCard from './ReportCard';
 import ReportPaperPreview from './ReportPaperPreview';
-import { computeCumulativePromotion, generateParentAdvisory, generateKgParentAdvisory } from '../utils/calculations';
+import { computeCumulativePromotion, resolveEffectiveParentAdvisory } from '../utils/calculations';
 import {
   SCHOOL_LEVELS,
   KG_PROFICIENCY_SCALE,
@@ -40,29 +40,29 @@ export default function ReportEditor({
   const [remarks, setRemarks] = useState('');
   const [promotedTo, setPromotedTo] = useState('');
   const [parentAdvisoryNote, setParentAdvisoryNote] = useState('');
+  const [isAdvisoryCustomized, setIsAdvisoryCustomized] = useState(false);
   const [socialHabits, setSocialHabits] = useState({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  const buildDefaultAdvisory = (stu) => {
-    if (!stu) return '';
-    const studentResult = computedResults.find(r => r.sn === stu.sn);
-    if (isKgMode) {
-      const litRating =
-        studentResult?.subjects?.['Language & Literacy']?.rating ||
-        Object.values(studentResult?.subjects || {})[0]?.rating ||
-        '';
-      const numRating =
-        studentResult?.subjects?.['Numeracy']?.rating ||
-        Object.values(studentResult?.subjects || {})[1]?.rating ||
-        '';
-      return generateKgParentAdvisory(stu.name, litRating, numRating);
+  const getStudentAdvisoryInfo = (stu) => {
+    if (!stu) {
+      return {
+        text: '',
+        autoText: '',
+        isCustomized: false,
+        diagnosticSubtitle: '',
+      };
     }
-    const mathScore = studentResult?.subjects?.['Mathematics']?.total ??
-                      studentResult?.subjects?.['Maths']?.total ?? 0;
-    const scienceScore = studentResult?.subjects?.['Science']?.total ??
-                         studentResult?.subjects?.['Integrated Science']?.total ?? 0;
-    return generateParentAdvisory(stu.name, mathScore, scienceScore);
+    const studentResult = computedResults.find((r) => r.sn === stu.sn);
+    return resolveEffectiveParentAdvisory({
+      student: stu,
+      result: studentResult,
+      metadata,
+      teacherSubjects,
+      viewingTerm,
+      isKgMode,
+    });
   };
 
   // Compute cumulative promotion / readiness transition map when viewing Term 3
@@ -130,15 +130,18 @@ export default function ReportEditor({
         : {}
     );
 
-    // Auto-generate or load Parent Advisory Note
-    const defaultAdvisory = buildDefaultAdvisory(student);
-
-    if (student.parentAdvisoryNote !== undefined && student.parentAdvisoryNote !== '') {
-      setParentAdvisoryNote(student.parentAdvisoryNote);
-    } else {
-      setParentAdvisoryNote(defaultAdvisory);
-    }
+    // Auto-generate or load Parent Advisory Note without locking auto-generated notes as custom
+    const advisoryInfo = getStudentAdvisoryInfo(student);
+    setParentAdvisoryNote(advisoryInfo.text);
+    setIsAdvisoryCustomized(advisoryInfo.isCustomized);
   };
+
+  // Keep auto-suggested advisory note synced live whenever grades or class metadata update
+  useEffect(() => {
+    if (!selectedStudent || isAdvisoryCustomized) return;
+    const info = getStudentAdvisoryInfo(selectedStudent);
+    setParentAdvisoryNote((prev) => (prev === info.autoText ? prev : info.autoText));
+  }, [computedResults, viewingTerm, isKgMode, selectedStudent, isAdvisoryCustomized]);
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
@@ -160,6 +163,19 @@ export default function ReportEditor({
     if (isNaN(parsedAttendance) || parsedAttendance < 0) parsedAttendance = 0;
     if (parsedAttendance > maxAttendance) parsedAttendance = maxAttendance;
 
+    const currentAutoText = getStudentAdvisoryInfo(selectedStudent).autoText;
+    const candidateNote = updatedFields.hasOwnProperty('parentAdvisoryNote')
+      ? updatedFields.parentAdvisoryNote
+      : parentAdvisoryNote;
+    const trimmedCandidate = String(candidateNote || '').trim();
+    const customFlag = updatedFields.hasOwnProperty('parentAdvisoryCustomized')
+      ? Boolean(updatedFields.parentAdvisoryCustomized)
+      : Boolean(
+          isAdvisoryCustomized &&
+            trimmedCandidate &&
+            trimmedCandidate !== String(currentAutoText || '').trim()
+        );
+
     const updatedStudent = {
       ...selectedStudent,
       attendance: parsedAttendance,
@@ -167,7 +183,8 @@ export default function ReportEditor({
       interest: updatedFields.hasOwnProperty('interest') ? updatedFields.interest : interest,
       remarks: updatedFields.hasOwnProperty('remarks') ? updatedFields.remarks : remarks,
       promotedTo: updatedFields.hasOwnProperty('promotedTo') ? updatedFields.promotedTo : promotedTo,
-      parentAdvisoryNote: updatedFields.hasOwnProperty('parentAdvisoryNote') ? updatedFields.parentAdvisoryNote : parentAdvisoryNote,
+      parentAdvisoryNote: customFlag ? candidateNote : '',
+      parentAdvisoryCustomized: customFlag,
       ...(isKgMode || updatedFields.hasOwnProperty('socialHabits')
         ? { socialHabits: updatedFields.hasOwnProperty('socialHabits') ? updatedFields.socialHabits : socialHabits }
         : {}),
@@ -224,7 +241,8 @@ export default function ReportEditor({
     interest,
     remarks: remarks,
     promotedTo,
-    parentAdvisoryNote,
+    parentAdvisoryNote: isAdvisoryCustomized ? parentAdvisoryNote : '',
+    parentAdvisoryCustomized: isAdvisoryCustomized,
     ...(isKgMode ? { socialHabits } : {}),
   } : null;
 
@@ -547,38 +565,83 @@ export default function ReportEditor({
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-[10px] text-zinc-500 dark:text-zinc-400">
-                        {isKgMode ? 'EARLY LEARNING HOME ADVISORY (PAGE 2)' : 'PARENT ADVISORY NOTE (PAGE 2)'}
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const generated = buildDefaultAdvisory(selectedStudent);
-                          setParentAdvisoryNote(generated);
-                          saveFormDirect({ parentAdvisoryNote: generated, attendance });
-                        }}
-                        className="text-[9px] text-blue-500 hover:text-blue-600 font-semibold"
-                      >
-                        Reset to Auto-Suggested Note
-                      </button>
+                    <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <label className="block text-[10px] text-zinc-500 dark:text-zinc-400">
+                          {isKgMode ? 'EARLY LEARNING HOME ADVISORY (PAGE 2)' : 'PARENT ADVISORY NOTE (PAGE 2)'}
+                        </label>
+                        {isAdvisoryCustomized ? (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                            Custom Edited
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                            Auto-Synced
+                          </span>
+                        )}
+                      </div>
+                      {(isAdvisoryCustomized ||
+                        parentAdvisoryNote.trim() !== getStudentAdvisoryInfo(selectedStudent).autoText.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const autoNow = getStudentAdvisoryInfo(selectedStudent).autoText;
+                            setParentAdvisoryNote(autoNow);
+                            setIsAdvisoryCustomized(false);
+                            saveFormDirect({
+                              parentAdvisoryNote: '',
+                              parentAdvisoryCustomized: false,
+                              attendance,
+                            });
+                          }}
+                          className="text-[9px] text-blue-500 hover:text-blue-600 font-semibold"
+                        >
+                          Reset to Auto-Suggested Note
+                        </button>
+                      )}
                     </div>
                     <textarea
-                      rows={3}
+                      rows={4}
                       value={parentAdvisoryNote}
-                      onChange={(e) => setParentAdvisoryNote(e.target.value)}
-                      onBlur={(e) => saveFormDirect({ parentAdvisoryNote: e.target.value, attendance })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const autoNow = getStudentAdvisoryInfo(selectedStudent).autoText;
+                        const nextCustom = Boolean(val.trim() && val.trim() !== autoNow.trim());
+                        setParentAdvisoryNote(val);
+                        setIsAdvisoryCustomized(nextCustom);
+                      }}
+                      onBlur={(e) => {
+                        const val = e.target.value;
+                        const autoNow = getStudentAdvisoryInfo(selectedStudent).autoText;
+                        const nextCustom = Boolean(val.trim() && val.trim() !== autoNow.trim());
+                        if (!val.trim()) {
+                          setParentAdvisoryNote(autoNow);
+                          setIsAdvisoryCustomized(false);
+                          saveFormDirect({
+                            parentAdvisoryNote: '',
+                            parentAdvisoryCustomized: false,
+                            attendance,
+                          });
+                        } else {
+                          setIsAdvisoryCustomized(nextCustom);
+                          saveFormDirect({
+                            parentAdvisoryNote: nextCustom ? val : '',
+                            parentAdvisoryCustomized: nextCustom,
+                            attendance,
+                          });
+                        }
+                      }}
                       placeholder={
                         isKgMode
                           ? "Auto-generated early learning home play advice will appear here..."
-                          : "Auto-generated parent advisory note for Maths and Science will appear here..."
+                          : "Auto-generated parent advisory note for English, Maths, and Science will appear here..."
                       }
                       className="w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 font-sans leading-relaxed"
                     />
                     <p className="text-[9px] text-zinc-400 mt-1">
                       {isKgMode
-                        ? "This note is tailored to the learner's Language & Literacy and Numeracy progress and prints on Page 2."
-                        : "This note is automatically tailored to this learner's Mathematics and Science scores and prints on Page 2 of their report card."}
+                        ? "Auto-updates from recorded KG learning milestones and social habits unless custom-edited."
+                        : "Automatically diagnoses English Language, Mathematics, and Science (including SBA vs. Exam trends) from live marks unless custom-edited."}
                     </p>
                   </div>
 

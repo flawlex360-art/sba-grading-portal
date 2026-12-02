@@ -414,54 +414,10 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
   });
 }
 
-/**
- * Generates parent academic advisory note focusing on Mathematics and Science.
- */
-export function generateParentAdvisory(studentName, mathScore, scienceScore) {
-  const firstName = (studentName || 'Learner').trim().split(/\s+/)[0];
-  const m = parseFloat(mathScore) || 0;
-  const s = parseFloat(scienceScore) || 0;
-
-  if (m < 50 && s < 50) {
-    // Both < 50%: Double STEM Alert
-    return `Special Academic Notice: While ${firstName} has shown effort this term, their performance in Mathematics (${m.toFixed(1)}%) and Integrated Science (${s.toFixed(1)}%) requires urgent attention.\n\nRecommended Practical Steps:\n1. Establish a daily 30-minute study period alternating between math exercises and science reading.\n2. Supervise completion of holiday assignments and practical exercises.\n3. Consider enrolling in remedial classes before the next term to strengthen foundational concepts.`;
-  } else if (m < 50 && s >= 50) {
-    // Maths < 50% only
-    return `Subject Focus Notice (Mathematics): ${firstName} requires additional support in Mathematics (${m.toFixed(1)}%).\n\nRecommended Practical Steps:\nPlease assist with consistent practice in basic operations, word problems, and multiplication tables. Encourage them to solve at least 5 math problems daily at home.`;
-  } else if (s < 50 && m >= 50) {
-    // Science < 50% only
-    return `Subject Focus Notice (Science): ${firstName} requires reinforcement in Integrated Science (${s.toFixed(1)}%).\n\nRecommended Practical Steps:\nAssist your ward in reading science textbooks and defining key terms. Encourage curiosity about natural phenomena and review class diagrams together.`;
-  } else if (m >= 70 && s >= 70) {
-    // Both >= 70%: Commendation
-    return `Commendation: ${firstName} has demonstrated excellent aptitude in both Mathematics (${m.toFixed(1)}%) and Integrated Science (${s.toFixed(1)}%) this term! Continue encouraging this passion with STEM reading materials, educational puzzles, and science documentaries.`;
-  } else {
-    // Both >= 50% but < 70%: Satisfactory Performance
-    return `${firstName}'s performance in Mathematics (${m.toFixed(1)}%) and Integrated Science (${s.toFixed(1)}%) is satisfactory this term. Continue encouraging consistent study habits, regular homework completion, and active participation in class to maintain and improve these results.`;
-  }
-}
-
-/**
- * Generates an early-childhood NaCCA parent home-support advisory for KG 1 & KG 2 learners.
- */
-export function generateKgParentAdvisory(studentName, literacyRating = '', numeracyRating = '') {
-  const firstName = (studentName || 'Learner').trim().split(/\s+/)[0];
-  const lit = normalizeKgRatingCode(literacyRating);
-  const num = normalizeKgRatingCode(numeracyRating);
-
-  const litLow = lit === 'EMG' || lit === 'NYS';
-  const numLow = num === 'EMG' || num === 'NYS';
-
-  if (litLow && numLow) {
-    return `Early Learning Home Support Note: ${firstName} is making gradual progress and benefits from playful daily practice at home in both Language & Literacy and Numeracy.\n\nRecommended Play-Based Steps:\n1. Spend 10-15 minutes daily reading or telling picture stories together, asking ${firstName} to point to pictures and repeat key words.\n2. Count everyday objects at home (cups, fruits, buttons) aloud together and sort items by colour or size.\n3. Encourage playful scribbling, tracing, and singing action rhymes to build confidence.`;
-  }
-  if (litLow) {
-    return `Language & Literacy Support Note: ${firstName} is developing early communication skills and needs gentle guidance with letter sounds, naming pictures, and pre-writing control.\n\nRecommended Home Steps:\nShare picture books, sing rhymes and alphabet songs together, and give ${firstName} thick crayons or pencils to trace simple lines and letters daily.`;
-  }
-  if (numLow) {
-    return `Numeracy Support Note: ${firstName} enjoys classroom activities and needs extra hands-on practice matching, sorting, and counting objects.\n\nRecommended Home Steps:\nPractice counting real objects (1 to 10 / 20), comparing big and small items, and spotting shapes (circles, squares, triangles) during daily routines.`;
-  }
-  if ((lit === 'IND' || lit === 'DEV') && (num === 'IND' || num === 'DEV')) {
-    return `Early Years Commendation: ${firstName} demonstrates joyful curiosity and steady growth in early literacy and numeracy milestones this term! Keep nurturing this enthusiasm with bedtime picture stories, creative drawing, puzzles, and everyday counting games.`;
-  }
-  return `${firstName} continues to participate warmly in Kindergarten learning experiences across play, storytelling, counting, and creative activities. Continue encouraging curiosity, independent self-care routines, and daily conversation at home.`;
-}
+export {
+  generateParentAdvisory,
+  generateKgParentAdvisory,
+  resolveEffectiveParentAdvisory,
+  looksLikeSystemGeneratedAdvisory,
+  formatLearnerAdvisoryName,
+} from './advisoryEngine.js';

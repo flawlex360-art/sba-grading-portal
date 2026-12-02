@@ -1,5 +1,5 @@
 import React from 'react';
-import { getOrdinalSuffix, generateParentAdvisory } from '../utils/calculations';
+import { getOrdinalSuffix, resolveEffectiveParentAdvisory } from '../utils/calculations';
 import { resolveSchoolLevel, SCHOOL_LEVELS } from '../constants/curriculum';
 import { resolveHeadTeacherName } from '../utils/schoolDataHandlers';
 import KgReportCard from './KgReportCard';
@@ -83,14 +83,16 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
   const termDisplayMap = { "Term 1": "ONE", "Term 2": "TWO", "Term 3": "THREE" };
   const displayTerm = termDisplayMap[viewingTerm] || viewingTerm || metadata.term || "";
 
-  // Extract STEM scores for Parent Advisory Note (Page 2)
-  const mathScore = result.subjects?.['Mathematics']?.total ?? 
-                    result.subjects?.['Maths']?.total ?? 0;
-  const scienceScore = result.subjects?.['Science']?.total ?? 
-                       result.subjects?.['Integrated Science']?.total ?? 0;
-  const advisoryNote = (student.parentAdvisoryNote !== undefined && student.parentAdvisoryNote !== '')
-    ? student.parentAdvisoryNote
-    : generateParentAdvisory(student.name, mathScore, scienceScore);
+  // Resolve live diagnostic or teacher-customized Parent Advisory Note (Page 2)
+  const advisoryInfo = resolveEffectiveParentAdvisory({
+    student,
+    result,
+    metadata,
+    teacherSubjects: subjects,
+    viewingTerm,
+    isKgMode: false,
+  });
+  const advisoryNote = advisoryInfo.text;
   
   const isExtraCompact = subjects.length >= 12;
   const isCompactTable = subjects.length >= 11;
@@ -376,7 +378,7 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
                 Parent / Guardian Academic Advisory
               </span>
               <span className="text-[11.5px] font-bold text-zinc-700 uppercase">
-                Mathematics &amp; Science Diagnostic
+                {advisoryInfo.diagnosticSubtitle}
               </span>
             </div>
 

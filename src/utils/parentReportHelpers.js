@@ -7,6 +7,7 @@ import {
 } from '../constants/curriculum.js';
 import { calculateAgeFromDob } from './rosterHelpers.js';
 import { getDirectImageUrl } from './crestHelpers.js';
+import { resolveEffectiveParentAdvisory } from './advisoryEngine.js';
 
 export { getDirectImageUrl };
 
@@ -252,6 +253,22 @@ export function buildParentReportSnapshot({
       ? roundScore(learner.overallTotal)
       : null;
 
+  const kgAssessedCount = isKgMode
+    ? subjects.filter((s) => Boolean(s.rating || (s.grade && s.grade !== '-'))).length
+    : subjects.length;
+
+  const advisoryInfo = resolveEffectiveParentAdvisory({
+    student: learner,
+    result: {
+      ...learner,
+      subjects: learner?.subjects || {},
+      assessedCount: kgAssessedCount,
+    },
+    metadata: { ...metadata, classLevel: className },
+    viewingTerm: resolvedTerm,
+    isKgMode,
+  });
+
   return {
     isParentReportSnapshot: true,
     version: 1,
@@ -292,6 +309,8 @@ export function buildParentReportSnapshot({
     conduct: String(learner?.conduct || '').trim(),
     interest: String(learner?.interest || '').trim(),
     remarks: String(learner?.remarks || '').trim(),
+    parentAdvisoryNote: advisoryInfo.text,
+    advisorySubtitle: advisoryInfo.diagnosticSubtitle,
     promotedTo: String(learner?.promotedTo || '').trim(),
     subjects,
   };
