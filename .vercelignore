@@ -1,0 +1,8 @@
+backend/
+venv/
+.venv/
+data/
+scripts/
+requirements.txt
+**/requirements.txt
+*.py
