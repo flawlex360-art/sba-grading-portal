@@ -28,6 +28,10 @@ import {
   resolveHeadTeacherName,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
+  DEFAULT_TERM_DATE,
+  DEFAULT_NEXT_TERM_BEGINS,
+  DEFAULT_TIMES_OPEN,
+  applyDefaultTermSettings,
 } from './parentReportHelpers.js';
 
 export {
@@ -39,6 +43,10 @@ export {
   resolveHeadTeacherName,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
+  DEFAULT_TERM_DATE,
+  DEFAULT_NEXT_TERM_BEGINS,
+  DEFAULT_TIMES_OPEN,
+  applyDefaultTermSettings,
 };
 
 /**
@@ -256,17 +264,18 @@ export function resolveActiveTeacherSubjects({
 export function buildClassTermMetadata({ classData, selectedTeacher, institution, selectedTerm }) {
   const baseMeta =
     classData?.metadata && typeof classData.metadata === 'object' ? classData.metadata : {};
-  const academicYear = baseMeta.academicYear || baseMeta.year || institution?.academicYear || '';
-  const classLevel = baseMeta.classLevel || selectedTeacher?.assignedClass || '';
+  const resolvedMeta = applyDefaultTermSettings(baseMeta);
+  const academicYear = resolvedMeta.academicYear || resolvedMeta.year || institution?.academicYear || '';
+  const classLevel = resolvedMeta.classLevel || selectedTeacher?.assignedClass || '';
   return {
-    ...baseMeta,
-    schoolName: institution?.schoolName || baseMeta.schoolName || '',
-    headTeacherName: resolveHeadTeacherName(institution, baseMeta),
+    ...resolvedMeta,
+    schoolName: institution?.schoolName || resolvedMeta.schoolName || '',
+    headTeacherName: resolveHeadTeacherName(institution, resolvedMeta),
     academicYear,
-    year: baseMeta.year || academicYear,
+    year: resolvedMeta.year || academicYear,
     classLevel,
-    level: resolveSchoolLevel(classLevel, selectedTeacher?.level || baseMeta.level),
-    term: selectedTerm || baseMeta.term || 'Term 1',
+    level: resolveSchoolLevel(classLevel, selectedTeacher?.level || resolvedMeta.level),
+    term: selectedTerm || resolvedMeta.term || 'Term 1',
   };
 }
 

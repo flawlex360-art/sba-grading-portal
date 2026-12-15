@@ -19,7 +19,13 @@ import {
   deriveKgAreaRatingFromIndicators,
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
-import { isPlaceholderTeacherName, resolveSyncedTeacherName } from '../utils/schoolDataHandlers';
+import {
+  isPlaceholderTeacherName,
+  resolveSyncedTeacherName,
+  DEFAULT_TERM_DATE,
+  DEFAULT_NEXT_TERM_BEGINS,
+  DEFAULT_TIMES_OPEN,
+} from '../utils/schoolDataHandlers';
 
 function CrestUploadInput({ value, onChange, compact = false }) {
   const [processing, setProcessing] = useState(false);
@@ -315,6 +321,9 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
             academicYear: "2023/2024",
             classLevel: cls.className,
             level: cls.level,
+            date: DEFAULT_TERM_DATE,
+            nextTermBegins: DEFAULT_NEXT_TERM_BEGINS,
+            timesOpen: DEFAULT_TIMES_OPEN,
             vacationDate: "",
             reopeningDate: "",
             attendance: "45",

@@ -11,6 +11,7 @@ import {
   resolveSchoolLevel,
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
+import { DEFAULT_TIMES_OPEN } from '../utils/schoolDataHandlers';
 
 export default function ReportEditor({ 
   students, 
@@ -150,7 +151,7 @@ export default function ReportEditor({
   const saveFormDirect = async (updatedFields = {}) => {
     if (!selectedStudent) return;
     
-    const maxAttendance = metadata.timesOpen || 100;
+    const maxAttendance = metadata.timesOpen || DEFAULT_TIMES_OPEN;
     
     // Always read attendance from the live local state — this is the source of truth.
     // If caller passes attendance explicitly (e.g. from onBlur), use that instead.
@@ -385,7 +386,7 @@ export default function ReportEditor({
                   <div className={viewingTerm === 'Term 3' ? "grid grid-cols-2 gap-4" : "grid grid-cols-1 gap-4"}>
                     <div>
                       <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1.5">
-                        ATTENDANCE (Max: {metadata.timesOpen || 100})
+                        ATTENDANCE (Max: {metadata.timesOpen || DEFAULT_TIMES_OPEN})
                       </label>
                       <input
                         type="number"
@@ -393,7 +394,7 @@ export default function ReportEditor({
                         onChange={(e) => setAttendance(e.target.value)}
                         onBlur={(e) => saveFormDirect({ attendance: e.target.value })}
                         min={0}
-                        max={metadata.timesOpen || 100}
+                        max={metadata.timesOpen || DEFAULT_TIMES_OPEN}
                         required
                         className="w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
                       />

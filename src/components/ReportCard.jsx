@@ -1,7 +1,7 @@
 import React from 'react';
 import { getOrdinalSuffix, resolveEffectiveParentAdvisory, computeJhsBeceAggregate } from '../utils/calculations';
 import { resolveSchoolLevel, SCHOOL_LEVELS } from '../constants/curriculum';
-import { resolveHeadTeacherName } from '../utils/schoolDataHandlers';
+import { resolveHeadTeacherName, DEFAULT_TIMES_OPEN } from '../utils/schoolDataHandlers';
 import KgReportCard from './KgReportCard';
 import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
@@ -13,13 +13,20 @@ import {
   ParentAcknowledgmentSlip,
 } from './ReportCardPrimitives';
 
-// Date formatter helper: "2023-12-22" -> "Dec 22, 2023"
+// Date formatter helper: "2026-12-17" -> "Dec 17, 2026"
 function formatDate(dateStr) {
   if (!dateStr) return '';
   try {
-    const date = new Date(dateStr);
+    const clean = String(dateStr).trim();
+    const isIsoDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(clean);
+    const date = new Date(clean);
     if (isNaN(date.getTime())) return dateStr;
-    const options = { year: 'numeric', month: 'short', day: 'numeric' };
+    const options = {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      ...(isIsoDateOnly ? { timeZone: 'UTC' } : {}),
+    };
     return date.toLocaleDateString('en-US', options);
   } catch (e) {
     return dateStr;
@@ -74,7 +81,7 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
     subjects: {}
   };
 
-  const overallMax = metadata.timesOpen || 100; // attendance max
+  const overallMax = metadata.timesOpen || DEFAULT_TIMES_OPEN; // attendance max
   const maxScore = (teacherSubjects?.length || 10) * 100;
 
   // Check if current user is an anglican.com account

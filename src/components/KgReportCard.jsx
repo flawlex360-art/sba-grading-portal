@@ -8,7 +8,7 @@ import {
 } from '../constants/curriculum';
 import { resolveEffectiveParentAdvisory } from '../utils/calculations';
 import { calculateAgeFromDob } from '../utils/rosterHelpers';
-import { resolveHeadTeacherName } from '../utils/schoolDataHandlers';
+import { resolveHeadTeacherName, DEFAULT_TIMES_OPEN } from '../utils/schoolDataHandlers';
 import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import {
@@ -22,9 +22,16 @@ import {
 function formatDate(dateStr) {
   if (!dateStr) return '';
   try {
-    const date = new Date(dateStr);
+    const clean = String(dateStr).trim();
+    const isIsoDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(clean);
+    const date = new Date(clean);
     if (isNaN(date.getTime())) return dateStr;
-    return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    return date.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      ...(isIsoDateOnly ? { timeZone: 'UTC' } : {}),
+    });
   } catch (e) {
     return dateStr;
   }
@@ -58,7 +65,7 @@ export default function KgReportCard({
     readinessStatus: 'In Progress',
   };
 
-  const overallMax = metadata.timesOpen || 100;
+  const overallMax = metadata.timesOpen || DEFAULT_TIMES_OPEN;
   const learnerDob = student?.dateOfBirth || student?.dob || '';
   const ageYears = learnerDob ? calculateAgeFromDob(learnerDob) : null;
   const termDisplayMap = { 'Term 1': 'ONE', 'Term 2': 'TWO', 'Term 3': 'THREE' };

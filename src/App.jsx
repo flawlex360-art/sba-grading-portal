@@ -34,6 +34,10 @@ import {
   resolveHeadTeacherName,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
+  DEFAULT_TERM_DATE,
+  DEFAULT_NEXT_TERM_BEGINS,
+  DEFAULT_TIMES_OPEN,
+  applyDefaultTermSettings,
   saveStudentReportTransaction,
   saveParentContactsTransaction,
   cleanupExpiredParentReportsInDoc,
@@ -628,8 +632,9 @@ export default function App() {
         const resolvedOwnTeacherName = !isSubTeacherForThisClass
           ? resolveSyncedTeacherName(currentProf?.name, data.metadata?.teacherName)
           : String(data.metadata?.teacherName || '').trim();
+        const hydratedTermMeta = applyDefaultTermSettings(data.metadata || {});
         const mergedMetadata = {
-          ...(data.metadata || {}),
+          ...hydratedTermMeta,
           teacherName: !isPlaceholderTeacherName(resolvedOwnTeacherName)
             ? resolvedOwnTeacherName
             : (isPlaceholderTeacherName(data.metadata?.teacherName) ? '' : String(data.metadata?.teacherName || '').trim()),
@@ -725,9 +730,9 @@ export default function App() {
             level: initLevel,
             term: "1st Term",
             academicYear: fetchedInstData?.academicYear || "2026/2027",
-            date: new Date().toISOString().split('T')[0],
-            nextTermBegins: "",
-            timesOpen: 57
+            date: DEFAULT_TERM_DATE,
+            nextTermBegins: DEFAULT_NEXT_TERM_BEGINS,
+            timesOpen: DEFAULT_TIMES_OPEN
           },
           students: [],
           grades: {},
@@ -874,6 +879,7 @@ export default function App() {
       ...(newMeta || {}),
       teacherName: cleanTeacherName,
       headTeacherName: lockedHeadTeacherName,
+      termSettingsCustomized: true,
     };
     setMetadata(sanitizedMeta);
     const targetDocId = activeSchoolDocId || currentUser?.uid;

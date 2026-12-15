@@ -17,6 +17,47 @@ export const PARENT_REPORT_TTL_MS = PARENT_REPORT_TTL_DAYS * 24 * 60 * 60 * 1000
 export const PARENT_REPORT_DOC_PREFIX = 'pr_';
 export const MAX_ACTIVE_REPORT_LINKS_ON_DOC = 200;
 
+export const DEFAULT_TERM_DATE = '2026-12-17';
+export const DEFAULT_NEXT_TERM_BEGINS = '2027-01-04';
+export const DEFAULT_TIMES_OPEN = 60;
+const LEGACY_DEFAULT_TIMES_OPEN = 57;
+
+/**
+ * Applies default term dates (`2026-12-17`, next term `2027-01-04`) and default
+ * `timesOpen` (`60`) ONLY when a teacher has NOT already configured their Home
+ * settings. Any teacher-saved dates or days-open values are strictly preserved.
+ * @param {object|null|undefined} rawMetadata
+ * @returns {object}
+ */
+export function applyDefaultTermSettings(rawMetadata = {}) {
+  const meta = rawMetadata && typeof rawMetadata === 'object' ? rawMetadata : {};
+  const rawDate = String(meta.date || '').trim();
+  const rawNext = String(meta.nextTermBegins || '').trim();
+  const rawOpenNum = Number(meta.timesOpen);
+  const hasPositiveOpen = Number.isFinite(rawOpenNum) && rawOpenNum > 0;
+  const hasTeacherSavedSettings =
+    meta.termSettingsCustomized === true || rawNext.length > 0;
+
+  if (hasTeacherSavedSettings) {
+    return {
+      ...meta,
+      date: rawDate || DEFAULT_TERM_DATE,
+      nextTermBegins: rawNext,
+      timesOpen: hasPositiveOpen ? rawOpenNum : DEFAULT_TIMES_OPEN,
+    };
+  }
+
+  return {
+    ...meta,
+    date: DEFAULT_TERM_DATE,
+    nextTermBegins: DEFAULT_NEXT_TERM_BEGINS,
+    timesOpen:
+      hasPositiveOpen && rawOpenNum !== LEGACY_DEFAULT_TIMES_OPEN
+        ? rawOpenNum
+        : DEFAULT_TIMES_OPEN,
+  };
+}
+
 const TOKEN_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
 /**
