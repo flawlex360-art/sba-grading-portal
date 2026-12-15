@@ -419,7 +419,7 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
             <p className="text-[10px] text-zinc-400">
               {isReadOnly
                 ? "This term is archived and cannot be edited. Click a learner to highlight their row."
-                : "Calculations update in real time. Click a learner to highlight their row; press Enter to move to the next learner."}
+                : "Calculations update in real time. Click a learner to highlight their row; use Enter or arrow keys to move between scores."}
             </p>
           </div>
           <div className="flex items-center gap-2">

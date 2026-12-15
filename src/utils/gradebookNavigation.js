@@ -71,6 +71,30 @@ export function getNextCellOnKeyDown({
     return { action: 'none' };
   }
 
+  if (key === 'ArrowRight') {
+    const colIndex = GRADEBOOK_INPUT_FIELDS.indexOf(field);
+    if (colIndex !== -1 && colIndex < GRADEBOOK_INPUT_FIELDS.length - 1) {
+      return {
+        action: 'focus',
+        targetRowIndex: rowIndex,
+        targetField: GRADEBOOK_INPUT_FIELDS[colIndex + 1],
+      };
+    }
+    return { action: 'none' };
+  }
+
+  if (key === 'ArrowLeft') {
+    const colIndex = GRADEBOOK_INPUT_FIELDS.indexOf(field);
+    if (colIndex > 0) {
+      return {
+        action: 'focus',
+        targetRowIndex: rowIndex,
+        targetField: GRADEBOOK_INPUT_FIELDS[colIndex - 1],
+      };
+    }
+    return { action: 'none' };
+  }
+
   if (key === 'Escape') {
     return { action: 'blur' };
   }
