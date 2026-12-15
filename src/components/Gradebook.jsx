@@ -3,6 +3,15 @@ import { Save, FileSpreadsheet, Camera, UploadCloud, Sparkles, Check } from 'luc
 import toast from 'react-hot-toast';
 import { calculateGrade, getOrdinalSuffix, calculateStudentSubjectScores } from '../utils/calculations';
 import { transcribeSheetImage } from '../utils/aiTranscriber';
+import {
+  getNextCellOnKeyDown,
+  getCellInputKey,
+  buildGradebookContextSignature,
+  shouldSyncGradesFromStore,
+  formatGradesForSave,
+} from '../utils/gradebookNavigation';
+
+const EMPTY_GRADES_STORE = {};
 
 const DEFAULT_JHS_TABS = [
   { name: "English Language", key: "ENG. LANG." },
@@ -16,8 +25,9 @@ const DEFAULT_JHS_TABS = [
   { name: "Creative Arts & Design", key: "C. ARTS" }
 ];
 
-export default function Gradebook({ students, gradesStore, onSave, teacherSubjects, apiKey, isReadOnly }) {
+export default function Gradebook({ students, gradesStore, initialGrades, onSave, teacherSubjects, apiKey, isReadOnly }) {
   const SUBJECT_TABS = teacherSubjects && teacherSubjects.length > 0 ? teacherSubjects : DEFAULT_JHS_TABS;
+  const resolvedGradesStore = gradesStore ?? initialGrades ?? EMPTY_GRADES_STORE;
   const [activeTab, setActiveTab] = useState(SUBJECT_TABS[0]);
   const [localGrades, setLocalGrades] = useState({});
   const [isSaving, setIsSaving] = useState(false);
@@ -26,8 +36,21 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
   
   const [isTranscribing, setIsTranscribing] = useState(false);
   const isDirtyRef = useRef(false);
+  const localGradesRef = useRef({});
+  const activeTabKeyRef = useRef(activeTab.key);
+  const lastContextSigRef = useRef('');
+  const editVersionRef = useRef(0);
+  const pendingSavesCountRef = useRef(0);
+  const autoSaveTimerRef = useRef(null);
+  const latestPropsRef = useRef({ onSave, isReadOnly });
+  const inputRefs = useRef({});
+  const tableContainerRef = useRef(null);
+  const justFocusedCellRef = useRef(null);
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
+
+  activeTabKeyRef.current = activeTab.key;
+  latestPropsRef.current = { onSave, isReadOnly };
 
   const fileToBase64 = (file) => {
     return new Promise((resolve, reject) => {
@@ -87,8 +110,10 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
         }
       });
 
+      localGradesRef.current = updatedGrades;
       setLocalGrades(updatedGrades);
       isDirtyRef.current = true;
+      editVersionRef.current += 1;
       toast.success(`AI scan complete! Successfully filled marks for ${records.length} students. Verify the cells and click 'Save Changes' to finalize.`);
     } catch (err) {
       console.error(err);
@@ -110,14 +135,43 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
     }
   }, [teacherSubjects]);
 
-  // Load grades when active subject tab changes or gradesStore changes
+  const clearPendingAutoSave = () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  };
+
+  // Load grades when active subject tab changes or gradesStore changes,
+  // while protecting active rapid-entry edits from being overwritten by in-flight auto-save echoes.
   useEffect(() => {
-    const currentSubGrades = gradesStore[activeTab.key] || {};
+    const nextContextSig = buildGradebookContextSignature(activeTab.key, students, isReadOnly);
+    const contextChanged = lastContextSigRef.current !== nextContextSig;
+
+    if (
+      !shouldSyncGradesFromStore({
+        previousContextSig: lastContextSigRef.current,
+        nextContextSig,
+        isDirty: isDirtyRef.current,
+        pendingSavesCount: pendingSavesCountRef.current,
+      })
+    ) {
+      return;
+    }
+
+    lastContextSigRef.current = nextContextSig;
+
+    if (contextChanged) {
+      isDirtyRef.current = false;
+      clearPendingAutoSave();
+    }
+
+    const currentSubGrades = resolvedGradesStore[activeTab.key] || {};
     // Pre-populate grades for all students
-    const initialGrades = {};
+    const hydratedGrades = {};
     students.forEach(s => {
       const g = currentSubGrades[s.sn] || { gw1: '', test: '', gw2: '', proj: '', exams: '' };
-      initialGrades[s.sn] = {
+      hydratedGrades[s.sn] = {
         gw1: g.gw1 !== undefined ? g.gw1 : '',
         test: g.test !== undefined ? g.test : '',
         gw2: g.gw2 !== undefined ? g.gw2 : '',
@@ -125,8 +179,22 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
         exams: g.exams !== undefined ? g.exams : ''
       };
     });
-    setLocalGrades(initialGrades);
-  }, [activeTab, gradesStore, students]);
+    localGradesRef.current = hydratedGrades;
+    setLocalGrades(hydratedGrades);
+    setActiveRow(prev => (prev !== null && students.some(s => s.sn === prev) ? prev : null));
+  }, [activeTab, resolvedGradesStore, students, isReadOnly]);
+
+  // Flush any pending unsaved edits cleanly if the component unmounts
+  useEffect(() => {
+    return () => {
+      clearPendingAutoSave();
+      if (isDirtyRef.current && !latestPropsRef.current.isReadOnly && latestPropsRef.current.onSave) {
+        const formattedGrades = formatGradesForSave(localGradesRef.current);
+        isDirtyRef.current = false;
+        latestPropsRef.current.onSave(activeTabKeyRef.current, formattedGrades);
+      }
+    };
+  }, []);
 
   const handleInputChange = (sn, field, val) => {
     // Parse value within bounds
@@ -143,50 +211,117 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
     }
 
     isDirtyRef.current = true;
-    setLocalGrades(prev => ({
-      ...prev,
-      [sn]: {
-        ...prev[sn],
-        [field]: val // keep raw string in state so user can type decimals/backspace
-      }
-    }));
+    editVersionRef.current += 1;
+    clearPendingAutoSave();
+    setLocalGrades(prev => {
+      const next = {
+        ...prev,
+        [sn]: {
+          ...prev[sn],
+          [field]: val // keep raw string in state so user can type decimals/backspace
+        }
+      };
+      localGradesRef.current = next;
+      return next;
+    });
   };
 
-  const saveCurrentGrades = async (currentTabKey = activeTab.key, currentGrades = localGrades) => {
-    isDirtyRef.current = false;
-    const formattedGrades = {};
-    Object.keys(currentGrades).forEach(sn => {
-      const g = currentGrades[sn];
-      formattedGrades[sn] = {
-        gw1: g.gw1 === '' ? 0 : parseFloat(g.gw1),
-        test: g.test === '' ? 0 : parseFloat(g.test),
-        gw2: g.gw2 === '' ? 0 : parseFloat(g.gw2),
-        proj: g.proj === '' ? 0 : parseFloat(g.proj),
-        exams: g.exams === '' ? 0 : parseFloat(g.exams)
-      };
-    });
-    await onSave(currentTabKey, formattedGrades);
+  const scheduleAutoSave = () => {
+    if (!isDirtyRef.current || latestPropsRef.current.isReadOnly || !latestPropsRef.current.onSave) return;
+    clearPendingAutoSave();
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (isDirtyRef.current && !latestPropsRef.current.isReadOnly) {
+        saveCurrentGrades(activeTabKeyRef.current, localGradesRef.current);
+      }
+    }, 600);
+  };
+
+  const saveCurrentGrades = async (
+    currentTabKey = activeTabKeyRef.current,
+    currentGrades = localGradesRef.current
+  ) => {
+    const { onSave: saveHandler, isReadOnly: readOnly } = latestPropsRef.current;
+    if (!saveHandler || readOnly) return;
+
+    clearPendingAutoSave();
+    const savedVersion = editVersionRef.current;
+    const formattedGrades = formatGradesForSave(currentGrades);
+
+    pendingSavesCountRef.current += 1;
+    try {
+      await saveHandler(currentTabKey, formattedGrades);
+    } finally {
+      pendingSavesCountRef.current = Math.max(0, pendingSavesCountRef.current - 1);
+      if (editVersionRef.current === savedVersion) {
+        isDirtyRef.current = false;
+      } else if (
+        isDirtyRef.current &&
+        currentTabKey === activeTabKeyRef.current &&
+        !latestPropsRef.current.isReadOnly
+      ) {
+        scheduleAutoSave();
+      }
+    }
+  };
+
+  const flushAutoSave = () => {
+    clearPendingAutoSave();
+    if (isDirtyRef.current && !latestPropsRef.current.isReadOnly && latestPropsRef.current.onSave) {
+      saveCurrentGrades(activeTabKeyRef.current, localGradesRef.current);
+    }
   };
 
   const handleTabSwitch = (tab) => {
     if (tab.key === activeTab.key) return;
-    if (isDirtyRef.current && !isReadOnly) {
-      saveCurrentGrades(activeTab.key, localGrades);
-    }
+    flushAutoSave();
+    setActiveRow(null);
     setActiveTab(tab);
   };
 
   const handleSave = async () => {
     setIsSaving(true);
-    await saveCurrentGrades(activeTab.key, localGrades);
+    await saveCurrentGrades(activeTab.key, localGradesRef.current);
     setIsSaving(false);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
   };
 
-  const handleBlur = () => {
+  const handleBlur = (e) => {
     if (!isDirtyRef.current || isReadOnly) return;
-    saveCurrentGrades(activeTab.key, localGrades);
+    const nextFocused = e?.relatedTarget;
+    if (nextFocused && tableContainerRef.current?.contains(nextFocused)) {
+      scheduleAutoSave();
+    } else {
+      flushAutoSave();
+    }
+  };
+
+  const registerInputRef = (sn, field) => (el) => {
+    const key = getCellInputKey(sn, field);
+    if (el) {
+      inputRefs.current[key] = el;
+    } else {
+      delete inputRefs.current[key];
+    }
+  };
+
+  const handleCellMouseDown = (e, sn, field) => {
+    justFocusedCellRef.current =
+      document.activeElement !== e.currentTarget ? getCellInputKey(sn, field) : null;
+  };
+
+  const handleCellFocus = (e, sn) => {
+    setActiveRow(sn);
+    e.target.select();
+  };
+
+  const handleCellMouseUp = (e, sn, field) => {
+    const key = getCellInputKey(sn, field);
+    if (justFocusedCellRef.current === key) {
+      e.preventDefault();
+      justFocusedCellRef.current = null;
+    }
   };
 
   // Perform client-side calculations for real-time presentation
@@ -221,6 +356,37 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
     }
   });
 
+  const handleCellKeyDown = (e, rowIdx, field) => {
+    const nav = getNextCellOnKeyDown({
+      key: e.key,
+      keyCode: e.keyCode,
+      shiftKey: e.shiftKey,
+      rowIndex: rowIdx,
+      rowCount: calculatedRows.length,
+      field,
+    });
+
+    if (nav.action === 'focus') {
+      e.preventDefault();
+      const targetRow = calculatedRows[nav.targetRowIndex];
+      if (!targetRow) return;
+      const targetInput = inputRefs.current[getCellInputKey(targetRow.sn, nav.targetField)];
+      setActiveRow(targetRow.sn);
+      if (targetInput) {
+        targetInput.focus();
+        targetInput.select();
+        targetInput.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    } else if (nav.action === 'complete-column') {
+      e.preventDefault();
+      flushAutoSave();
+      e.currentTarget.blur();
+    } else if (nav.action === 'blur') {
+      e.preventDefault();
+      e.currentTarget.blur();
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Excel Sheet Tabs at the top */}
@@ -251,7 +417,9 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
               Gradebook — {activeTab.name} {isReadOnly && <span className="text-amber-500">(Read-Only: Archived Term)</span>}
             </h3>
             <p className="text-[10px] text-zinc-400">
-              {isReadOnly ? "This term is archived and cannot be edited." : "Calculations update in real time. Hover / click fields to input scores."}
+              {isReadOnly
+                ? "This term is archived and cannot be edited. Click a learner to highlight their row."
+                : "Calculations update in real time. Click a learner to highlight their row; press Enter to move to the next learner."}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -325,7 +493,7 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[500px]">
+        <div ref={tableContainerRef} className="overflow-x-auto max-h-[500px]">
           <table className="w-full text-left text-xs border-collapse gradebook-table">
             <thead className="sticky top-0 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 font-semibold select-none z-10 text-center">
               <tr>
@@ -349,68 +517,108 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/50">
-              {calculatedRows.map((row) => {
+              {calculatedRows.map((row, rowIdx) => {
                 const { grade, remark } = calculateStudentSubjectScores(
                   row.gw1, row.test, row.gw2, row.proj, row.exams
                 );
                 const rank = ranksMap[row.sn];
                 const isSelected = activeRow === row.sn;
+                const enterHint = rowIdx === calculatedRows.length - 1 ? 'done' : 'next';
 
                 return (
                   <tr
                     key={row.sn}
-                    onMouseEnter={() => setActiveRow(row.sn)}
-                    onMouseLeave={() => setActiveRow(null)}
-                    className={`transition-colors text-center ${
-                      isSelected 
-                        ? 'bg-blue-50/40 dark:bg-blue-900/20' 
-                        : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/40'
+                    data-row-active={isSelected ? 'true' : 'false'}
+                    onClick={() => setActiveRow(row.sn)}
+                    className={`transition-colors text-center scroll-mt-20 scroll-mb-4 ${
+                      isSelected
+                        ? 'bg-blue-100/55 dark:bg-blue-900/30'
+                        : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40'
                     }`}
                   >
-                    <td className="px-3 py-2 text-center font-mono font-medium text-zinc-500">
+                    <td
+                      className={`px-3 py-2 text-center font-mono cursor-pointer select-none transition-colors ${
+                        isSelected
+                          ? 'font-bold text-blue-700 dark:text-blue-300 shadow-[inset_3px_0_0_0_#3b82f6]'
+                          : 'font-medium text-zinc-500'
+                      }`}
+                    >
                       {row.sn}
                     </td>
-                    <td className="px-3 py-2 text-left font-semibold min-w-[150px]" title={row.name}>
+                    <td
+                      className={`px-3 py-2 text-left font-semibold min-w-[150px] cursor-pointer transition-colors ${
+                        isSelected ? 'text-blue-950 dark:text-blue-100' : ''
+                      }`}
+                      title={row.name}
+                    >
                       {row.name}
                     </td>
                     <td className="px-1 py-1 border-r border-zinc-100 dark:border-zinc-800/30">
                       <input
+                        ref={registerInputRef(row.sn, 'gw1')}
                         type="text"
+                        inputMode="decimal"
+                        enterKeyHint={enterHint}
                         value={row.gw1}
+                        onMouseDown={(e) => handleCellMouseDown(e, row.sn, 'gw1')}
+                        onFocus={(e) => handleCellFocus(e, row.sn)}
+                        onMouseUp={(e) => handleCellMouseUp(e, row.sn, 'gw1')}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 'gw1')}
                         onChange={(e) => handleInputChange(row.sn, 'gw1', e.target.value)}
                         onBlur={handleBlur}
                         disabled={isReadOnly}
-                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-800 focus:ring-1 focus:ring-blue-500 rounded p-1 font-mono disabled:opacity-50"
+                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono disabled:opacity-50"
                       />
                     </td>
                     <td className="px-1 py-1 border-r border-zinc-100 dark:border-zinc-800/30">
                       <input
+                        ref={registerInputRef(row.sn, 'test')}
                         type="text"
+                        inputMode="decimal"
+                        enterKeyHint={enterHint}
                         value={row.test}
+                        onMouseDown={(e) => handleCellMouseDown(e, row.sn, 'test')}
+                        onFocus={(e) => handleCellFocus(e, row.sn)}
+                        onMouseUp={(e) => handleCellMouseUp(e, row.sn, 'test')}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 'test')}
                         onChange={(e) => handleInputChange(row.sn, 'test', e.target.value)}
                         onBlur={handleBlur}
                         disabled={isReadOnly}
-                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-800 focus:ring-1 focus:ring-blue-500 rounded p-1 font-mono disabled:opacity-50"
+                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono disabled:opacity-50"
                       />
                     </td>
                     <td className="px-1 py-1 border-r border-zinc-100 dark:border-zinc-800/30">
                       <input
+                        ref={registerInputRef(row.sn, 'gw2')}
                         type="text"
+                        inputMode="decimal"
+                        enterKeyHint={enterHint}
                         value={row.gw2}
+                        onMouseDown={(e) => handleCellMouseDown(e, row.sn, 'gw2')}
+                        onFocus={(e) => handleCellFocus(e, row.sn)}
+                        onMouseUp={(e) => handleCellMouseUp(e, row.sn, 'gw2')}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 'gw2')}
                         onChange={(e) => handleInputChange(row.sn, 'gw2', e.target.value)}
                         onBlur={handleBlur}
                         disabled={isReadOnly}
-                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-800 focus:ring-1 focus:ring-blue-500 rounded p-1 font-mono disabled:opacity-50"
+                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono disabled:opacity-50"
                       />
                     </td>
                     <td className="px-1 py-1">
                       <input
+                        ref={registerInputRef(row.sn, 'proj')}
                         type="text"
+                        inputMode="decimal"
+                        enterKeyHint={enterHint}
                         value={row.proj}
+                        onMouseDown={(e) => handleCellMouseDown(e, row.sn, 'proj')}
+                        onFocus={(e) => handleCellFocus(e, row.sn)}
+                        onMouseUp={(e) => handleCellMouseUp(e, row.sn, 'proj')}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 'proj')}
                         onChange={(e) => handleInputChange(row.sn, 'proj', e.target.value)}
                         onBlur={handleBlur}
                         disabled={isReadOnly}
-                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-800 focus:ring-1 focus:ring-blue-500 rounded p-1 font-mono disabled:opacity-50"
+                        className="w-12 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono disabled:opacity-50"
                       />
                     </td>
                     
@@ -423,12 +631,19 @@ export default function Gradebook({ students, gradesStore, onSave, teacherSubjec
                     </td>
                     <td className="px-1 py-1">
                       <input
+                        ref={registerInputRef(row.sn, 'exams')}
                         type="text"
+                        inputMode="decimal"
+                        enterKeyHint={enterHint}
                         value={row.exams}
+                        onMouseDown={(e) => handleCellMouseDown(e, row.sn, 'exams')}
+                        onFocus={(e) => handleCellFocus(e, row.sn)}
+                        onMouseUp={(e) => handleCellMouseUp(e, row.sn, 'exams')}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 'exams')}
                         onChange={(e) => handleInputChange(row.sn, 'exams', e.target.value)}
                         onBlur={handleBlur}
                         disabled={isReadOnly}
-                        className="w-14 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-800 focus:ring-1 focus:ring-blue-500 rounded p-1 font-mono font-bold text-blue-600 dark:text-blue-400 disabled:opacity-50"
+                        className="w-14 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono font-bold text-blue-600 dark:text-blue-400 disabled:opacity-50"
                       />
                     </td>
                     <td className="px-3 py-2 font-mono text-zinc-600 dark:text-zinc-400">
