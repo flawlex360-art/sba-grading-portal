@@ -532,14 +532,14 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
                     onClick={() => setActiveRow(row.sn)}
                     className={`transition-colors text-center scroll-mt-20 scroll-mb-4 ${
                       isSelected
-                        ? 'bg-blue-100/55 dark:bg-blue-900/30'
-                        : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40'
+                        ? 'bg-blue-100 dark:bg-blue-900/40'
+                        : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40'
                     }`}
                   >
                     <td
                       className={`px-3 py-2 text-center font-mono cursor-pointer select-none transition-colors ${
                         isSelected
-                          ? 'font-bold text-blue-700 dark:text-blue-300 shadow-[inset_3px_0_0_0_#3b82f6]'
+                          ? 'font-bold text-blue-700 dark:text-blue-200'
                           : 'font-medium text-zinc-500'
                       }`}
                     >

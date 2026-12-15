@@ -193,6 +193,27 @@
   border-bottom: 2px solid #52525b !important; /* zinc-600 */
 }
 
+/* Clearly visible yet clean active-row highlight across all Gradebook columns */
+.gradebook-table tbody tr[data-row-active="true"] td {
+  background-color: #d6e8ff;
+  border-top: 1.5px solid #60a5fa !important;
+  border-bottom: 1.5px solid #60a5fa !important;
+}
+
+.gradebook-table tbody tr[data-row-active="true"] td:first-child {
+  box-shadow: inset 4px 0 0 0 #2563eb;
+}
+
+.dark .gradebook-table tbody tr[data-row-active="true"] td {
+  background-color: rgba(37, 99, 235, 0.28);
+  border-top: 1.5px solid #3b82f6 !important;
+  border-bottom: 1.5px solid #3b82f6 !important;
+}
+
+.dark .gradebook-table tbody tr[data-row-active="true"] td:first-child {
+  box-shadow: inset 4px 0 0 0 #60a5fa;
+}
+
 /* Scaling up arbitrary small pixel font sizes for high-readability */
 .text-\[9px\] {
   font-size: 11px !important;
