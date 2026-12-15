@@ -9,6 +9,7 @@ import {
   buildGradebookContextSignature,
   shouldSyncGradesFromStore,
   formatGradesForSave,
+  validateGradebookScoreInput,
 } from '../utils/gradebookNavigation';
 
 const EMPTY_GRADES_STORE = {};
@@ -197,17 +198,13 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
   }, []);
 
   const handleInputChange = (sn, field, val) => {
-    // Parse value within bounds
-    let parsedVal = val === '' ? '' : parseFloat(val);
-    if (parsedVal !== '' && isNaN(parsedVal)) return;
-
-    // Boundary check
-    if (parsedVal !== '') {
-      if (field === 'exams' && (parsedVal < 0 || parsedVal > 100)) return;
-      if (field === 'gw1' && (parsedVal < 0 || parsedVal > 20)) return; // TEST 1
-      if (field === 'test' && (parsedVal < 0 || parsedVal > 30)) return; // GW
-      if (field === 'gw2' && (parsedVal < 0 || parsedVal > 20)) return; // TEST 2
-      if (field === 'proj' && (parsedVal < 0 || parsedVal > 30)) return; // PROJ
+    const validation = validateGradebookScoreInput(field, val);
+    if (!validation.valid) {
+      toast.error(validation.message, {
+        id: validation.reason === 'non-numeric' ? 'gradebook-non-numeric' : 'gradebook-out-of-range',
+        duration: 2500,
+      });
+      return;
     }
 
     isDirtyRef.current = true;

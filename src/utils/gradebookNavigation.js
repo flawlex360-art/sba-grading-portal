@@ -8,6 +8,68 @@
 
 export const GRADEBOOK_INPUT_FIELDS = ['gw1', 'test', 'gw2', 'proj', 'exams'];
 
+export const GRADEBOOK_FIELD_LIMITS = {
+  gw1: { label: 'TEST 1', max: 20 },
+  test: { label: 'GW', max: 30 },
+  gw2: { label: 'TEST 2', max: 20 },
+  proj: { label: 'PROJ', max: 30 },
+  exams: { label: 'EXAMS', max: 100 },
+};
+
+const STRICT_SCORE_PATTERN = /^\d*\.?\d*$/;
+
+/**
+ * Strictly validates a raw Gradebook score input string.
+ * Accepts only empty string or non-negative numeric values (digits 0-9 and at most
+ * one decimal point) within the column's maximum score.
+ *
+ * Unlike `parseFloat`, this rejects trailing letters/symbols such as `"12a"`, `"85%"`,
+ * `"1e2"`, `"-5"`, spaces, or multiple decimal points like `"12.3.4"`.
+ *
+ * @param {string} field - 'gw1' | 'test' | 'gw2' | 'proj' | 'exams'
+ * @param {string} rawVal - Incoming text value
+ * @returns {{ valid: true } | { valid: false, reason: 'non-numeric' | 'out-of-range', message: string }}
+ */
+export function validateGradebookScoreInput(field, rawVal) {
+  const val = rawVal === undefined || rawVal === null ? '' : String(rawVal);
+
+  if (val === '') {
+    return { valid: true };
+  }
+
+  if (!STRICT_SCORE_PATTERN.test(val)) {
+    return {
+      valid: false,
+      reason: 'non-numeric',
+      message: 'Numbers only! Letters, spaces, and symbols are not allowed in the Gradebook.',
+    };
+  }
+
+  if (val === '.') {
+    return { valid: true };
+  }
+
+  const parsedVal = Number(val);
+  if (!Number.isFinite(parsedVal)) {
+    return {
+      valid: false,
+      reason: 'non-numeric',
+      message: 'Numbers only! Please enter a valid numeric score.',
+    };
+  }
+
+  const limit = GRADEBOOK_FIELD_LIMITS[field];
+  if (limit && (parsedVal < 0 || parsedVal > limit.max)) {
+    return {
+      valid: false,
+      reason: 'out-of-range',
+      message: `Invalid ${limit.label} score: enter a number between 0 and ${limit.max}.`,
+    };
+  }
+
+  return { valid: true };
+}
+
 /**
  * Computes the navigation action for a keyboard event inside a Gradebook score input.
  *
