@@ -5,9 +5,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsi
 import { computeClassResults } from '../utils/calculations';
 import {
   SCHOOL_LEVELS,
-  DEFAULT_KG_SUBJECT_MAP,
-  DEFAULT_PRIMARY_SUBJECT_MAP,
-  DEFAULT_JHS_SUBJECT_MAP,
+  getDefaultSubjectMapForLevel,
   resolveSchoolLevel,
 } from '../constants/curriculum';
 
@@ -61,12 +59,7 @@ export default function AnalyticsReportPrintLayout({ data }) {
       if (Array.isArray(teacherSubjects) && teacherSubjects.length > 0) {
         teacherSubjects.forEach(s => { defaultSubjects[s.name] = s.key; });
       } else {
-        defaultSubjects =
-          schoolLevel === SCHOOL_LEVELS.KG
-            ? DEFAULT_KG_SUBJECT_MAP
-            : schoolLevel === SCHOOL_LEVELS.JHS
-              ? DEFAULT_JHS_SUBJECT_MAP
-              : DEFAULT_PRIMARY_SUBJECT_MAP;
+        defaultSubjects = getDefaultSubjectMapForLevel(schoolLevel, metadata?.classLevel);
       }
 
       const computed = computeClassResults(termStudents, termGrades, Object.keys(defaultSubjects), defaultSubjects, {

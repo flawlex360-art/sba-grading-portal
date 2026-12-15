@@ -458,10 +458,12 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
           const termData = sData.terms?.[termToArchive];
           if (termData) {
             const archiveId = `${instId}_${academicYear.replace('/', '-')}_${termToArchive.replace(' ', '')}_${teacherUid}`;
-            const archivedLevel = resolveSchoolLevel(tData.assignedClass, tData.level);
+            const archivedClassName = tData.assignedClass || sData.metadata?.classLevel || '';
+            const archivedLevel = resolveSchoolLevel(archivedClassName, tData.level);
             const activeSubList = filterActiveSubjectsForLevel(
               tData.subjects || sData.subList || [],
-              archivedLevel
+              archivedLevel,
+              archivedClassName
             );
             archivePromises.push(
               setDoc(doc(db, "archives", archiveId), {
@@ -469,6 +471,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                 academicYear,
                 term: termToArchive,
                 teacherId: teacherUid,
+                assignedClass: archivedClassName,
                 teacherName: resolveSyncedTeacherName(tData.name, sData.metadata?.teacherName),
                 subList: activeSubList,
                 grades: termData.grades || {},

@@ -5,6 +5,7 @@ import {
   SCHOOL_LEVELS,
   JHS_SUBJECTS_LIST,
   KG_PROFICIENCY_SCALE,
+  filterActiveSubjectsForLevel,
   getDefaultSubjectsListForLevel,
   getKgProficiencyMeta,
   normalizeKgRatingCode,
@@ -23,10 +24,10 @@ export default function ConsolidatedRecords({ students, gradesStore, teacherSubj
 
   const SUBJECT_KEYS =
     teacherSubjects && teacherSubjects.length > 0
-      ? teacherSubjects
+      ? filterActiveSubjectsForLevel(teacherSubjects, schoolLevel, metadata?.classLevel)
       : schoolLevel === SCHOOL_LEVELS.JHS
         ? DEFAULT_JHS_KEYS
-        : getDefaultSubjectsListForLevel(schoolLevel);
+        : getDefaultSubjectsListForLevel(schoolLevel, metadata?.classLevel);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubject, setSelectedSubject] = useState('ALL');
   const [selectedGrade, setSelectedGrade] = useState('ALL');

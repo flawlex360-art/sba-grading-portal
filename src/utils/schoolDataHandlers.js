@@ -13,6 +13,7 @@ import {
   DEFAULT_KG_SUBJECT_MAP,
   DEFAULT_PRIMARY_SUBJECT_MAP,
   DEFAULT_JHS_SUBJECT_MAP,
+  getDefaultSubjectMapForLevel,
   filterActiveSubjectsForLevel,
   isJhsClass,
   resolveSchoolLevel,
@@ -76,9 +77,14 @@ export function normalizeGatewayConfig(rawConfig) {
  * @param {object|null|undefined} teacherProfile
  * @returns {{ subjectMap: object, subjectsList: string[], teacherSubjects: Array<{name: string, key: string}> }}
  */
-export function buildTeacherSubjectInfo(teacherProfile) {
-  const resolvedLevel = resolveSchoolLevel(teacherProfile?.assignedClass, teacherProfile?.level);
-  const subjects = filterActiveSubjectsForLevel(teacherProfile?.subjects, resolvedLevel);
+export function buildTeacherSubjectInfo(teacherProfile, classMetadata = null) {
+  const assignedClass =
+    teacherProfile?.assignedClass ||
+    classMetadata?.classLevel ||
+    teacherProfile?.schoolData?.metadata?.classLevel ||
+    '';
+  const resolvedLevel = resolveSchoolLevel(assignedClass, teacherProfile?.level || classMetadata?.level);
+  const subjects = filterActiveSubjectsForLevel(teacherProfile?.subjects, resolvedLevel, assignedClass);
   if (Array.isArray(subjects) && subjects.length > 0) {
     const subjectMap = {};
     subjects.forEach((sub) => {
@@ -92,14 +98,7 @@ export function buildTeacherSubjectInfo(teacherProfile) {
     };
   }
 
-  let fallback;
-  if (resolvedLevel === SCHOOL_LEVELS.KG) {
-    fallback = { ...DEFAULT_KG_SUBJECT_MAP };
-  } else if (resolvedLevel === SCHOOL_LEVELS.JHS) {
-    fallback = { ...DEFAULT_JHS_SUBJECT_MAP };
-  } else {
-    fallback = { ...DEFAULT_PRIMARY_SUBJECT_MAP };
-  }
+  const fallback = getDefaultSubjectMapForLevel(resolvedLevel, assignedClass);
 
   return {
     level: resolvedLevel,
@@ -196,6 +195,7 @@ export function resolveActiveTeacherSubjects({
   const effectiveClassName =
     activeClassEntry?.className ||
     metadata?.classLevel ||
+    classOwnerProfile?.assignedClass ||
     userProfile?.assignedClass ||
     'BS. 7';
   const resolvedLevel = resolveSchoolLevel(
@@ -206,17 +206,13 @@ export function resolveActiveTeacherSubjects({
 
   const filteredOwnerSubjects = filterActiveSubjectsForLevel(
     ownerProf?.subjects,
-    resolvedLevel
+    resolvedLevel,
+    effectiveClassName
   );
   if (filteredOwnerSubjects.length > 0) {
     fullClassSubjects = [...filteredOwnerSubjects];
   } else {
-    const fallbackMap =
-      resolvedLevel === SCHOOL_LEVELS.KG
-        ? DEFAULT_KG_SUBJECT_MAP
-        : resolvedLevel === SCHOOL_LEVELS.PRIMARY
-          ? DEFAULT_PRIMARY_SUBJECT_MAP
-          : DEFAULT_JHS_SUBJECT_MAP;
+    const fallbackMap = getDefaultSubjectMapForLevel(resolvedLevel, effectiveClassName);
     fullClassSubjects = Object.entries(fallbackMap).map(([name, key]) => ({
       name,
       key,
@@ -226,7 +222,8 @@ export function resolveActiveTeacherSubjects({
   // Ensure any allocated subjects (e.g. French or Arabic) for the active class are included in fullClassSubjects
   const cleanedAllocSubjects = filterActiveSubjectsForLevel(
     activeClassEntry?.allocatedSubjects,
-    resolvedLevel
+    resolvedLevel,
+    effectiveClassName
   );
   if (cleanedAllocSubjects.length > 0) {
     cleanedAllocSubjects.forEach((allocSub) => {

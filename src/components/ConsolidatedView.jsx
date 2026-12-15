@@ -6,6 +6,7 @@ import { generateClassSummary } from '../utils/aiSummary';
 import {
   SCHOOL_LEVELS,
   JHS_SUBJECTS_LIST,
+  filterActiveSubjectsForLevel,
   getDefaultSubjectsListForLevel,
   resolveSchoolLevel,
 } from '../constants/curriculum';
@@ -19,10 +20,10 @@ export default function ConsolidatedView({ computedResults, teacherSubjects, onP
   const isKgMode = schoolLevel === SCHOOL_LEVELS.KG || computedResults.some(s => s?.isKgResult);
 
   const SUBJECT_HEADERS = teacherSubjects && teacherSubjects.length > 0 
-    ? teacherSubjects.map(sub => ({ name: sub.key, key: sub.name }))
+    ? filterActiveSubjectsForLevel(teacherSubjects, schoolLevel, metadata?.classLevel).map(sub => ({ name: sub.key, key: sub.name }))
     : schoolLevel === SCHOOL_LEVELS.JHS
       ? DEFAULT_JHS_HEADERS
-      : getDefaultSubjectsListForLevel(schoolLevel).map(sub => ({ name: sub.key, key: sub.name }));
+      : getDefaultSubjectsListForLevel(schoolLevel, metadata?.classLevel).map(sub => ({ name: sub.key, key: sub.name }));
   const subjectDenominator = SUBJECT_HEADERS.length || (isKgMode ? 4 : 9);
   const maxScore = subjectDenominator * 100;
   const [hoverRow, setHoverRow] = useState(null);

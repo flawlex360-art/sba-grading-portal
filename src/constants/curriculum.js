@@ -97,6 +97,17 @@ export function isPrimaryClass(className = '') {
 }
 
 /**
+ * Checks whether a class name belongs to Basic 3 (BS. 3, BS. 3A, BS. 3B, Basic 3, Primary 3, Class 3, P. 3, etc.).
+ * @param {string} className
+ * @returns {boolean}
+ */
+export function isBasic3Class(className = '') {
+  return /^(?:(?:BS\.?|Basic|Primary|Class|P\.?)\s*3(?:\b|[A-Z])|(?:Basic|Primary|Class)\s+Three\b)/i.test(
+    String(className || '').trim()
+  );
+}
+
+/**
  * Resolves the authoritative school level ('KG', 'Primary', or 'JHS') from class name and/or profile level.
  * Class name always takes precedence over a potentially stale explicitLevel when className is a known KG, Primary, or JHS class.
  * @param {string} className
@@ -126,32 +137,46 @@ export function resolveSchoolLevel(className = '', explicitLevel = '') {
   return SCHOOL_LEVELS.PRIMARY;
 }
 
-export function getDefaultSubjectsListForLevel(level) {
+export function getDefaultSubjectsListForLevel(level, className = '') {
   if (level === SCHOOL_LEVELS.KG) return KG_LEARNING_AREAS;
-  if (level === SCHOOL_LEVELS.PRIMARY) return PRIMARY_SUBJECTS_LIST;
+  if (level === SCHOOL_LEVELS.PRIMARY) {
+    return filterActiveSubjectsForLevel(PRIMARY_SUBJECTS_LIST, level, className);
+  }
   return JHS_SUBJECTS_LIST;
 }
 
-export function getInitialSelectedSubjectKeysForLevel(level) {
+export function getDefaultSubjectMapForLevel(level, className = '') {
+  if (level === SCHOOL_LEVELS.KG) return { ...DEFAULT_KG_SUBJECT_MAP };
+  if (level === SCHOOL_LEVELS.JHS) return { ...DEFAULT_JHS_SUBJECT_MAP };
+  return toSubjectMap(getDefaultSubjectsListForLevel(SCHOOL_LEVELS.PRIMARY, className));
+}
+
+export function getInitialSelectedSubjectKeysForLevel(level, className = '') {
   if (level === SCHOOL_LEVELS.KG) return KG_LEARNING_AREAS.map((s) => s.key);
-  if (level === SCHOOL_LEVELS.PRIMARY) return PRIMARY_SUBJECTS_LIST.map((s) => s.key);
+  if (level === SCHOOL_LEVELS.PRIMARY) {
+    return getDefaultSubjectsListForLevel(SCHOOL_LEVELS.PRIMARY, className).map((s) => s.key);
+  }
   return JHS_SUBJECTS_LIST.filter((s) => s.key !== 'FRENCH' && s.key !== 'ARABIC').map((s) => s.key);
 }
 
 /**
- * Strips withdrawn non-KG subjects (such as Primary OWOP / "Our World Our People")
- * while preserving "Our World & Our People" (OWOP) for Kindergarten (KG 1 & KG 2).
+ * Strips withdrawn / non-applicable subjects for a given school level and class:
+ * - Strips Primary/JHS OWOP ("Our World Our People") while preserving KG OWOP.
+ * - Strips Computing (COMPUTING) for Basic 3 classes across all schools.
  * @param {Array<{name: string, key: string}>} subjects
  * @param {'KG'|'Primary'|'JHS'} level
+ * @param {string} [className='']
  * @returns {Array<{name: string, key: string}>}
  */
-export function filterActiveSubjectsForLevel(subjects = [], level = SCHOOL_LEVELS.JHS) {
+export function filterActiveSubjectsForLevel(subjects = [], level = SCHOOL_LEVELS.JHS, className = '') {
   if (!Array.isArray(subjects)) return [];
   if (level === SCHOOL_LEVELS.KG) return subjects;
+  const excludeComputing = isBasic3Class(className);
   return subjects.filter((sub) => {
     const key = String(sub?.key || '').trim().toUpperCase();
     const name = String(sub?.name || '').trim();
     if (key === 'OWOP' || /our\s+world/i.test(name)) return false;
+    if (excludeComputing && (key === 'COMPUTING' || /^computing$/i.test(name))) return false;
     return true;
   });
 }

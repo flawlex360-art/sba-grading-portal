@@ -4,9 +4,7 @@ import { TrendingUp, TrendingDown, Minus, BookOpen, Users, User } from 'lucide-r
 import { computeClassResults } from '../utils/calculations';
 import {
   SCHOOL_LEVELS,
-  DEFAULT_KG_SUBJECT_MAP,
-  DEFAULT_PRIMARY_SUBJECT_MAP,
-  DEFAULT_JHS_SUBJECT_MAP,
+  getDefaultSubjectMapForLevel,
   resolveSchoolLevel,
 } from '../constants/curriculum';
 
@@ -77,12 +75,7 @@ export default function TrendAnalysis({
           subjectsList.push(sub.name);
         });
       } else {
-        subjectMap =
-          schoolLevel === SCHOOL_LEVELS.KG
-            ? DEFAULT_KG_SUBJECT_MAP
-            : schoolLevel === SCHOOL_LEVELS.JHS
-              ? DEFAULT_JHS_SUBJECT_MAP
-              : DEFAULT_PRIMARY_SUBJECT_MAP;
+        subjectMap = getDefaultSubjectMapForLevel(schoolLevel, metadata?.classLevel);
         subjectsList = Object.keys(subjectMap);
       }
 

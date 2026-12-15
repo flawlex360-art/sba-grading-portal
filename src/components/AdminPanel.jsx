@@ -577,8 +577,8 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
     setEditName(isPlaceholderTeacherName(teacher.name) ? '' : (teacher.name || ''));
     setEditClass(teacherClass);
     setEditLevel(resolvedEditLevel);
-    const defaultSubs = getDefaultSubjectsListForLevel(resolvedEditLevel);
-    const cleanedExistingSubs = filterActiveSubjectsForLevel(teacher.subjects, resolvedEditLevel);
+    const defaultSubs = getDefaultSubjectsListForLevel(resolvedEditLevel, teacherClass);
+    const cleanedExistingSubs = filterActiveSubjectsForLevel(teacher.subjects, resolvedEditLevel, teacherClass);
     const activeSubjects = cleanedExistingSubs.length > 0 ? cleanedExistingSubs : (
       resolvedEditLevel === SCHOOL_LEVELS.JHS
         ? defaultSubs.filter(s => s.key !== 'FRENCH' && s.key !== 'ARABIC')
@@ -649,7 +649,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 
       // 2. Update teachers/{uid} doc
       const resolvedEditLevel = resolveSchoolLevel(editClass, editLevel);
-      const finalEditSubjects = getDefaultSubjectsListForLevel(resolvedEditLevel)
+      const finalEditSubjects = getDefaultSubjectsListForLevel(resolvedEditLevel, editClass)
         .filter(s => editSelectedSubjects.includes(s.key));
 
       const teacherDocRef = doc(db, "teachers", selectedTeacher.uid);
@@ -828,7 +828,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
       
       // 2. Create the teacher profile document in Firestore 'teachers'
       const resolvedLevel = resolveSchoolLevel(assignedClass, level);
-      const finalSubjects = getDefaultSubjectsListForLevel(resolvedLevel)
+      const finalSubjects = getDefaultSubjectsListForLevel(resolvedLevel, assignedClass)
         .filter(s => selectedSubjects.includes(s.key));
 
       const teacherDocRef = doc(db, "teachers", teacherUid);
@@ -940,7 +940,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                       setAssignedClass(newClass);
                       const calculatedLevel = resolveSchoolLevel(newClass);
                       setLevel(calculatedLevel);
-                      setSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel));
+                      setSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel, newClass));
                     }}
                     className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-ink"
                   >
@@ -1012,7 +1012,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                     disabled
                     onChange={(e) => {
                       setLevel(e.target.value);
-                      setSelectedSubjects(getInitialSelectedSubjectKeysForLevel(e.target.value));
+                      setSelectedSubjects(getInitialSelectedSubjectKeysForLevel(e.target.value, assignedClass));
                     }}
                     className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-ink appearance-none"
                   >
@@ -1032,7 +1032,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                   <button
                     type="button"
                     onClick={() => {
-                      const activeList = getDefaultSubjectsListForLevel(level);
+                      const activeList = getDefaultSubjectsListForLevel(level, assignedClass);
                       if (selectedSubjects.length === activeList.length) {
                         setSelectedSubjects([]);
                       } else {
@@ -1041,12 +1041,12 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                     }}
                     className="text-[10px] text-emerald-ink dark:text-emerald-400 hover:underline"
                   >
-                    {selectedSubjects.length === getDefaultSubjectsListForLevel(level).length ? 'Deselect All' : 'Select All'}
+                    {selectedSubjects.length === getDefaultSubjectsListForLevel(level, assignedClass).length ? 'Deselect All' : 'Select All'}
                   </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 bg-zinc-50 dark:bg-[#121214]/50 border border-zinc-200 dark:border-zinc-800/50 rounded-lg p-2.5 max-h-40 overflow-y-auto">
-                  {getDefaultSubjectsListForLevel(level).map(s => {
+                  {getDefaultSubjectsListForLevel(level, assignedClass).map(s => {
                     const checked = selectedSubjects.includes(s.key);
                     return (
                       <label key={s.key} className="flex items-center gap-2 cursor-pointer text-[11px] text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white font-medium select-none">
@@ -1240,7 +1240,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                         setEditClass(newClass);
                         const calculatedLevel = resolveSchoolLevel(newClass);
                         setEditLevel(calculatedLevel);
-                        setEditSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel));
+                        setEditSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel, newClass));
                       }}
                       className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-ink"
                     >
@@ -1295,7 +1295,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                       onChange={(e) => {
                         const selectedVal = e.target.value;
                         setEditLevel(selectedVal);
-                        setEditSelectedSubjects(getInitialSelectedSubjectKeysForLevel(selectedVal));
+                        setEditSelectedSubjects(getInitialSelectedSubjectKeysForLevel(selectedVal, editClass));
                       }}
                       className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-ink appearance-none"
                     >
@@ -1326,7 +1326,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                     <button
                       type="button"
                       onClick={() => {
-                        const activeList = getDefaultSubjectsListForLevel(editLevel);
+                        const activeList = getDefaultSubjectsListForLevel(editLevel, editClass);
                         if (editSelectedSubjects.length === activeList.length) {
                           setEditSelectedSubjects([]);
                         } else {
@@ -1335,12 +1335,12 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                       }}
                       className="text-[10px] text-emerald-ink dark:text-emerald-400 hover:underline"
                     >
-                      {editSelectedSubjects.length === getDefaultSubjectsListForLevel(editLevel).length ? 'Deselect All' : 'Select All'}
+                      {editSelectedSubjects.length === getDefaultSubjectsListForLevel(editLevel, editClass).length ? 'Deselect All' : 'Select All'}
                     </button>
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5 bg-zinc-50 dark:bg-[#121214]/50 border border-zinc-200 dark:border-zinc-800/50 rounded-lg p-2 max-h-32 overflow-y-auto">
-                    {getDefaultSubjectsListForLevel(editLevel).map(s => {
+                    {getDefaultSubjectsListForLevel(editLevel, editClass).map(s => {
                       const checked = editSelectedSubjects.includes(s.key);
                       return (
                         <label key={s.key} className="flex items-center gap-2 cursor-pointer text-[10px] text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white font-medium select-none">
@@ -2332,7 +2332,7 @@ function AdminOverviewTab({ teachers }) {
     const termData = selectedClass.schoolData?.terms?.[selectedTerm] || { students: [], grades: {} };
     const termStudents = termData.students || [];
     const termGrades = termData.grades || {};
-    const { level: overviewLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedClass);
+    const { level: overviewLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedClass, selectedClass?.schoolData?.metadata);
     const overviewMeta = {
       ...(selectedClass.schoolData?.metadata || {}),
       classLevel: selectedClass.schoolData?.metadata?.classLevel || selectedClass.assignedClass,
@@ -2574,7 +2574,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
   } = useAdminClassRecords();
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
-  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher);
+  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata);
 
   const currentTermData = classData?.terms?.[selectedTerm] || { students: [], grades: {} };
   const currentStudents = currentTermData.students || [];
@@ -2696,7 +2696,7 @@ function AdminParentsSmsTab({ teachers, institution, adminUser, onSmsPackageUpda
   } = useAdminClassRecords();
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
-  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher);
+  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata);
 
   const currentTermData = classData?.terms?.[selectedTerm] || { students: [], grades: {} };
   const currentStudents = currentTermData.students || [];
@@ -2923,14 +2923,21 @@ function AdminArchivesTab({ institution }) {
       }
     };
     
+    const archiveClassName = selectedArchive.assignedClass || '';
+    const archiveSubjects = filterActiveSubjectsForLevel(
+      selectedArchive.subList || [],
+      resolveSchoolLevel(archiveClassName),
+      archiveClassName
+    );
     exportYearlyData(
       termData,
       {
          schoolName: institution?.schoolName || 'School',
          academicYear: selectedArchive.academicYear || 'Year',
-         classAssigned: selectedArchive.teacherName || 'Class'
+         classAssigned: selectedArchive.teacherName || 'Class',
+         classLevel: archiveClassName
       },
-      selectedArchive.subList || []
+      archiveSubjects
     );
     toast.success("Downloading archived Excel data...");
   };
@@ -3015,7 +3022,11 @@ function AdminArchivesTab({ institution }) {
              initialGrades={selectedArchive.grades || {}}
              viewingTerm={selectedArchive.term}
              isReadOnly={true}
-             teacherSubjects={selectedArchive.subList || []}
+             teacherSubjects={filterActiveSubjectsForLevel(
+               selectedArchive.subList || [],
+               resolveSchoolLevel(selectedArchive.assignedClass || ''),
+               selectedArchive.assignedClass || ''
+             )}
            />
          </div>
       ) : (

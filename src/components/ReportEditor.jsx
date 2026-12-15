@@ -75,7 +75,7 @@ export default function ReportEditor({
       activeSubjects = teacherSubjects.map(s => s.name);
       subMap = teacherSubjects.reduce((acc, sub) => { acc[sub.name] = sub.key || sub.name; return acc; }, {});
     } else {
-      const defaults = getDefaultSubjectsListForLevel(schoolLevel);
+      const defaults = getDefaultSubjectsListForLevel(schoolLevel, metadata?.classLevel);
       activeSubjects = defaults.map(s => s.name);
       subMap = defaults.reduce((acc, sub) => {
         acc[sub.name] = sub.key;
