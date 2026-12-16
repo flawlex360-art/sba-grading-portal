@@ -751,10 +751,11 @@ function renderSbaStudentPages(pdf, {
   coaPng,
   crestPng,
 }) {
-  const marginX = 9.0;
+  const marginX = 13.5;
+  const marginRight = 18.0;
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
-  const usableW = pageW - marginX * 2;
+  const usableW = pageW - marginX - marginRight;
   const schoolLevel = resolveSchoolLevel(metadata?.classLevel, metadata?.level);
   const isJhsReport = schoolLevel === SCHOOL_LEVELS.JHS;
   const headTeacherName = resolveHeadTeacherName(institution, metadata);
@@ -902,30 +903,59 @@ function renderSbaStudentPages(pdf, {
 
   const drawAttendanceText = (xStart) => {
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9.8);
+    pdf.setFontSize(9.4);
     pdf.text('ATTENDANCE:', xStart, stripTextY);
-    const valX = xStart + pdf.getTextWidth('ATTENDANCE:') + 1.8;
+    const valX = xStart + pdf.getTextWidth('ATTENDANCE:') + 1.5;
     if (displayAttendance) {
       pdf.setFont('times', 'bold');
-      pdf.setFontSize(10.8);
+      pdf.setFontSize(10.4);
       pdf.text(displayAttendance, valX, stripTextY);
       const valW = pdf.getTextWidth(displayAttendance);
       pdf.setFont('times', 'normal');
-      pdf.setFontSize(9.6);
-      pdf.text(`OUT OF ${overallMax}`, valX + valW + 1.8, stripTextY);
+      pdf.setFontSize(9.2);
+      pdf.text(`OUT OF ${overallMax}`, valX + valW + 1.5, stripTextY);
     } else {
       // Blank writable line for pen entry when attendance is 0
       pdf.setDrawColor(80, 80, 80);
       pdf.setLineWidth(0.32);
-      pdf.line(valX, stripTextY + 0.8, valX + 12.5, stripTextY + 0.8);
+      pdf.line(valX, stripTextY + 0.8, valX + 11.5, stripTextY + 0.8);
       pdf.setFont('times', 'normal');
-      pdf.setFontSize(9.6);
-      pdf.text(`OUT OF ${overallMax}`, valX + 14.3, stripTextY);
+      pdf.setFontSize(9.2);
+      pdf.text(`OUT OF ${overallMax}`, valX + 13.2, stripTextY);
     }
   };
 
   if (isJhsReport) {
-    // 3-section bar: Overall Score | Aggregate | Attendance
+    // 3-section bar: Overall Score | Aggregate | Attendance (proportional to usableW)
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(9.4);
+    pdf.text('OVERALL SCORE:', marginX + 3.2, stripTextY);
+    const sValX = marginX + 3.2 + pdf.getTextWidth('OVERALL SCORE:') + 1.4;
+    pdf.setFontSize(10.4);
+    const totalStr = Number(result.overallTotal || 0).toFixed(1);
+    pdf.text(totalStr, sValX, stripTextY);
+    const totalW = pdf.getTextWidth(totalStr);
+    pdf.setFont('times', 'normal');
+    pdf.setFontSize(9.1);
+    pdf.text(`OUT OF ${maxScore}`, sValX + totalW + 1.4, stripTextY);
+
+    // Center divider & Aggregate
+    const div1X = marginX + usableW * 0.43;
+    const div2X = marginX + usableW * 0.64;
+    pdf.setDrawColor(160, 160, 160);
+    pdf.setLineWidth(0.25);
+    pdf.line(div1X, y + 1.6, div1X, y + stripH - 1.6);
+    pdf.line(div2X, y + 1.6, div2X, y + stripH - 1.6);
+
+    const aggCenterX = (div1X + div2X) / 2;
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(9.4);
+    const aggText = `AGGREGATE: ${jhsAggregate?.formatted || '—'}`;
+    pdf.text(aggText, aggCenterX, stripTextY, { align: 'center' });
+
+    drawAttendanceText(div2X + 3.2);
+  } else {
+    // 2-section bar: Overall Score | Attendance
     pdf.setFont('times', 'bold');
     pdf.setFontSize(9.8);
     pdf.text('OVERALL SCORE:', marginX + 3.8, stripTextY);
@@ -937,35 +967,6 @@ function renderSbaStudentPages(pdf, {
     pdf.setFont('times', 'normal');
     pdf.setFontSize(9.5);
     pdf.text(`OUT OF ${maxScore}`, sValX + totalW + 1.6, stripTextY);
-
-    // Center divider & Aggregate
-    const div1X = marginX + 84;
-    const div2X = marginX + 127;
-    pdf.setDrawColor(160, 160, 160);
-    pdf.setLineWidth(0.25);
-    pdf.line(div1X, y + 1.6, div1X, y + stripH - 1.6);
-    pdf.line(div2X, y + 1.6, div2X, y + stripH - 1.6);
-
-    const aggCenterX = (div1X + div2X) / 2;
-    pdf.setFont('times', 'bold');
-    pdf.setFontSize(9.8);
-    const aggText = `AGGREGATE: ${jhsAggregate?.formatted || '—'}`;
-    pdf.text(aggText, aggCenterX, stripTextY, { align: 'center' });
-
-    drawAttendanceText(div2X + 4.0);
-  } else {
-    // 2-section bar: Overall Score | Attendance
-    pdf.setFont('times', 'bold');
-    pdf.setFontSize(10.0);
-    pdf.text('OVERALL SCORE:', marginX + 4.0, stripTextY);
-    const sValX = marginX + 4.0 + pdf.getTextWidth('OVERALL SCORE:') + 1.8;
-    pdf.setFontSize(11.0);
-    const totalStr = Number(result.overallTotal || 0).toFixed(1);
-    pdf.text(totalStr, sValX, stripTextY);
-    const totalW = pdf.getTextWidth(totalStr);
-    pdf.setFont('times', 'normal');
-    pdf.setFontSize(9.8);
-    pdf.text(`OUT OF ${maxScore}`, sValX + totalW + 1.8, stripTextY);
 
     drawAttendanceText(marginX + usableW * 0.52);
   }
@@ -1039,10 +1040,11 @@ function renderKgStudentPages(pdf, {
   coaPng,
   crestPng,
 }) {
-  const marginX = 9.0;
+  const marginX = 13.5;
+  const marginRight = 18.0;
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
-  const usableW = pageW - marginX * 2;
+  const usableW = pageW - marginX - marginRight;
   const headTeacherName = resolveHeadTeacherName(institution, metadata);
   const overallMax = metadata?.timesOpen || DEFAULT_TIMES_OPEN;
   const learnerDob = student?.dateOfBirth || student?.dob || '';
@@ -1080,10 +1082,10 @@ function renderKgStudentPages(pdf, {
 
   // 3. Learning Areas Table
   const areaCols = [
-    { label: 'LEARNING AREA', w: 54, align: 'left' },
-    { label: 'MILESTONES', w: 26, align: 'center' },
-    { label: 'PROFICIENCY', w: 40, align: 'center' },
-    { label: 'FACILITATOR OBSERVATION', w: usableW - 120, align: 'left' },
+    { label: 'LEARNING AREA', w: 50, align: 'left' },
+    { label: 'MILESTONES', w: 24, align: 'center' },
+    { label: 'PROFICIENCY', w: 38, align: 'center' },
+    { label: 'FACILITATOR OBSERVATION', w: usableW - 112, align: 'left' },
   ];
   const hdrH = 7.5;
   const rowH = 11.5;
