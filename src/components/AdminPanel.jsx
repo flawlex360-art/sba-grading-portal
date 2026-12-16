@@ -2141,121 +2141,6 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* School-Wide Subject Removal & Restore Card (Works across ALL classes, even if marks were already entered) */}
-      {institution?.id && schoolSubjectsCatalog.length > 0 && (
-        <div className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <div className="flex items-center gap-2">
-              <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
-                  Remove or Restore School Subjects (All Classes)
-                </h3>
-                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                  Removing a subject completely hides it from every teacher&apos;s portal, Gradebook, and Report Cards across the school — even if marks were already entered. (To remove a subject from just one class, edit that class under Class Management.)
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
-                Active Subjects ({activeSchoolSubjects.length})
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {activeSchoolSubjects.map((sub) => {
-                  const isConfirming = confirmRemoveKey === sub.key;
-                  const isBusy = updatingSubjectKey === sub.key;
-                  return (
-                    <div
-                      key={sub.key}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                        isConfirming
-                          ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-400 dark:border-rose-700 text-rose-800 dark:text-rose-200'
-                          : 'bg-zinc-50 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200'
-                      }`}
-                    >
-                      <span>{sub.name}</span>
-                      <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
-                      {isConfirming ? (
-                        <div className="inline-flex items-center gap-1 ml-1">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={async () => {
-                              setUpdatingSubjectKey(sub.key);
-                              await onToggleSchoolSubject?.(sub, true);
-                              setUpdatingSubjectKey('');
-                              setConfirmRemoveKey('');
-                            }}
-                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
-                          >
-                            {isBusy ? 'Removing...' : 'Confirm Remove'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmRemoveKey('')}
-                            className="px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 text-[10px] font-semibold"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={Boolean(updatingSubjectKey)}
-                          onClick={() => setConfirmRemoveKey(sub.key)}
-                          title={`Completely remove ${sub.name} from all classes & report cards`}
-                          className="ml-1 p-0.5 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors disabled:opacity-40"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {removedSchoolSubjects.length > 0 && (
-              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-500 mb-2">
-                  Removed Subjects — Hidden Everywhere ({removedSchoolSubjects.length})
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {removedSchoolSubjects.map((sub) => {
-                    const isBusy = updatingSubjectKey === sub.key;
-                    return (
-                      <div
-                        key={sub.key}
-                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-100/60 dark:bg-zinc-900/30 text-xs text-zinc-500 dark:text-zinc-400"
-                      >
-                        <span className="line-through font-medium">{sub.name}</span>
-                        <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={async () => {
-                            setUpdatingSubjectKey(sub.key);
-                            await onToggleSchoolSubject?.(sub, false);
-                            setUpdatingSubjectKey('');
-                          }}
-                          className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
-                        >
-                          {isBusy ? 'Restoring...' : 'Restore'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Left 6 Columns: Creator & Matrix Allocation Editor */}
       <div className="lg:col-span-6 space-y-4">
@@ -2762,6 +2647,121 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
         </div>
       </div>
       </div>
+
+      {/* School-Wide Subject Removal & Restore Card (At bottom of page; works across ALL classes even if marks were entered) */}
+      {institution?.id && schoolSubjectsCatalog.length > 0 && (
+        <div className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+            <div className="flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Remove or Restore School Subjects (All Classes)
+                </h3>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  Removing a subject completely hides it from every teacher&apos;s portal, Gradebook, and Report Cards across the school — even if marks were already entered. (To remove a subject from just one class, edit that class under Class Management.)
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
+                Active Subjects ({activeSchoolSubjects.length})
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {activeSchoolSubjects.map((sub) => {
+                  const isConfirming = confirmRemoveKey === sub.key;
+                  const isBusy = updatingSubjectKey === sub.key;
+                  return (
+                    <div
+                      key={sub.key}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+                        isConfirming
+                          ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-400 dark:border-rose-700 text-rose-800 dark:text-rose-200'
+                          : 'bg-zinc-50 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200'
+                      }`}
+                    >
+                      <span>{sub.name}</span>
+                      <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
+                      {isConfirming ? (
+                        <div className="inline-flex items-center gap-1 ml-1">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setUpdatingSubjectKey(sub.key);
+                              await onToggleSchoolSubject?.(sub, true);
+                              setUpdatingSubjectKey('');
+                              setConfirmRemoveKey('');
+                            }}
+                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
+                          >
+                            {isBusy ? 'Removing...' : 'Confirm Remove'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmRemoveKey('')}
+                            className="px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 text-[10px] font-semibold"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(updatingSubjectKey)}
+                          onClick={() => setConfirmRemoveKey(sub.key)}
+                          title={`Completely remove ${sub.name} from all classes & report cards`}
+                          className="ml-1 p-0.5 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors disabled:opacity-40"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {removedSchoolSubjects.length > 0 && (
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800/80">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-500 mb-2">
+                  Removed Subjects — Hidden Everywhere ({removedSchoolSubjects.length})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {removedSchoolSubjects.map((sub) => {
+                    const isBusy = updatingSubjectKey === sub.key;
+                    return (
+                      <div
+                        key={sub.key}
+                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-100/60 dark:bg-zinc-900/30 text-xs text-zinc-500 dark:text-zinc-400"
+                      >
+                        <span className="line-through font-medium">{sub.name}</span>
+                        <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setUpdatingSubjectKey(sub.key);
+                            await onToggleSchoolSubject?.(sub, false);
+                            setUpdatingSubjectKey('');
+                          }}
+                          className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
+                        >
+                          {isBusy ? 'Restoring...' : 'Restore'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
