@@ -97,6 +97,18 @@ export function isPrimaryClass(className = '') {
 }
 
 /**
+ * Checks whether a class name belongs to Lower Primary — Basic 1, Basic 2, or Basic 3
+ * (BS. 1–3, BS. 1A/B–3A/B, Basic 1–3, Basic One/Two/Three, Primary 1–3, Class 1–3, P. 1–3).
+ * @param {string} className
+ * @returns {boolean}
+ */
+export function isLowerPrimaryClass(className = '') {
+  return /^(?:(?:BS\.?|Basic|Primary|Class|P\.?)\s*[1-3](?:\b|[A-Z])|(?:Basic|Primary|Class)\s+(?:One|Two|Three)\b)/i.test(
+    String(className || '').trim()
+  );
+}
+
+/**
  * Checks whether a class name belongs to Basic 3 (BS. 3, BS. 3A, BS. 3B, Basic 3, Primary 3, Class 3, P. 3, etc.).
  * @param {string} className
  * @returns {boolean}
@@ -162,7 +174,7 @@ export function getInitialSelectedSubjectKeysForLevel(level, className = '') {
 /**
  * Strips withdrawn / non-applicable subjects for a given school level and class:
  * - Strips Primary/JHS OWOP ("Our World Our People") while preserving KG OWOP.
- * - Strips Computing (COMPUTING) for Basic 3 classes across all schools.
+ * - Strips Computing (COMPUTING) for Lower Primary (Basic 1, Basic 2, and Basic 3) across all schools.
  * @param {Array<{name: string, key: string}>} subjects
  * @param {'KG'|'Primary'|'JHS'} level
  * @param {string} [className='']
@@ -171,7 +183,7 @@ export function getInitialSelectedSubjectKeysForLevel(level, className = '') {
 export function filterActiveSubjectsForLevel(subjects = [], level = SCHOOL_LEVELS.JHS, className = '') {
   if (!Array.isArray(subjects)) return [];
   if (level === SCHOOL_LEVELS.KG) return subjects;
-  const excludeComputing = isBasic3Class(className);
+  const excludeComputing = isLowerPrimaryClass(className);
   return subjects.filter((sub) => {
     const key = String(sub?.key || '').trim().toUpperCase();
     const name = String(sub?.name || '').trim();
