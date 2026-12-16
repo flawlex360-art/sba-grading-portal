@@ -1,7 +1,12 @@
 import React from 'react';
 import { getOrdinalSuffix, resolveEffectiveParentAdvisory, computeJhsBeceAggregate } from '../utils/calculations';
 import { resolveSchoolLevel, SCHOOL_LEVELS } from '../constants/curriculum';
-import { resolveHeadTeacherName, DEFAULT_TIMES_OPEN } from '../utils/schoolDataHandlers';
+import {
+  resolveHeadTeacherName,
+  DEFAULT_TIMES_OPEN,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
+} from '../utils/schoolDataHandlers';
 import KgReportCard from './KgReportCard';
 import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
@@ -46,8 +51,21 @@ const DEFAULT_JHS_SUBJECTS = [
   { name: "Creative Arts & Design", key: "Creative Arts & Design" }
 ];
 
-export default function ReportCard({ student, metadata, calculatedScores, teacherSubjects, currentUser, viewingTerm, institution }) {
+export default function ReportCard({
+  student,
+  metadata,
+  calculatedScores,
+  teacherSubjects,
+  currentUser,
+  viewingTerm,
+  institution,
+  pageMode = REPORT_PRINT_MODES.BOTH,
+}) {
   if (!student) return null;
+
+  const normalizedPageMode = normalizeReportPrintMode(pageMode);
+  const showPage2 = normalizedPageMode !== REPORT_PRINT_MODES.FIRST_ONLY;
+  const totalPages = showPage2 ? 2 : 1;
 
   const matchedResult = Array.isArray(calculatedScores)
     ? calculatedScores.find(s => s.sn === student.sn)
@@ -65,6 +83,7 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
         teacherSubjects={teacherSubjects}
         viewingTerm={viewingTerm}
         institution={institution}
+        pageMode={normalizedPageMode}
       />
     );
   }
@@ -334,13 +353,14 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
             headTeacherName={headTeacherName}
             compact={compactFooterArea}
           />
-          <ReportPageFooter pageNum={1} totalPages={2} />
+          <ReportPageFooter pageNum={1} totalPages={totalPages} />
         </div>
       </div>
 
       {/* =================================================================== */}
       {/* PAGE 2: Grading Interpretation, Academic Advisory & Acknowledgment  */}
       {/* =================================================================== */}
+      {showPage2 && (
       <div className="print-page-break">
         <div className="report-page-section report-page-2 bg-white text-black p-5 border border-zinc-200 shadow-lg min-h-[940px] flex flex-col justify-between gap-2 text-[9pt] leading-snug">
           <div className="space-y-2.5">
@@ -443,6 +463,7 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
           <ReportPageFooter pageNum={2} totalPages={2} />
         </div>
       </div>
+      )}
     </div>
   );
 }

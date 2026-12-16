@@ -8,7 +8,12 @@ import {
 } from '../constants/curriculum';
 import { resolveEffectiveParentAdvisory } from '../utils/calculations';
 import { calculateAgeFromDob } from '../utils/rosterHelpers';
-import { resolveHeadTeacherName, DEFAULT_TIMES_OPEN } from '../utils/schoolDataHandlers';
+import {
+  resolveHeadTeacherName,
+  DEFAULT_TIMES_OPEN,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
+} from '../utils/schoolDataHandlers';
 import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import {
@@ -52,8 +57,12 @@ export default function KgReportCard({
   teacherSubjects,
   viewingTerm,
   institution,
+  pageMode = REPORT_PRINT_MODES.BOTH,
 }) {
   if (!student) return null;
+
+  const showPage2 = normalizeReportPrintMode(pageMode) !== REPORT_PRINT_MODES.FIRST_ONLY;
+  const totalPages = showPage2 ? 2 : 1;
 
   const areas =
     Array.isArray(teacherSubjects) && teacherSubjects.length > 0
@@ -287,13 +296,14 @@ export default function KgReportCard({
             headTeacherName={headTeacherName}
             compact
           />
-          <ReportPageFooter pageNum={1} totalPages={2} />
+          <ReportPageFooter pageNum={1} totalPages={totalPages} />
         </div>
       </div>
 
       {/* =================================================================== */}
       {/* PAGE 2: NaCCA Proficiency Key, Home Advisory & Acknowledgment Slip  */}
       {/* =================================================================== */}
+      {showPage2 && (
       <div className="print-page-break">
         <div className="report-page-section report-page-2 bg-white text-black p-5 border border-zinc-200 shadow-lg min-h-[940px] flex flex-col justify-between gap-2 text-[9pt] leading-snug">
           <div className="space-y-2.5">
@@ -358,6 +368,7 @@ export default function KgReportCard({
           <ReportPageFooter pageNum={2} totalPages={2} />
         </div>
       </div>
+      )}
     </div>
   );
 }

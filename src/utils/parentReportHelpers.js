@@ -22,6 +22,24 @@ export const DEFAULT_NEXT_TERM_BEGINS = '2027-01-04';
 export const DEFAULT_TIMES_OPEN = 60;
 const LEGACY_DEFAULT_TIMES_OPEN = 57;
 
+export const REPORT_PRINT_MODES = {
+  BOTH: 'both',
+  FIRST_ONLY: 'first-only',
+};
+
+/**
+ * Normalizes a report card print mode to either 'both' (Front & Back: Page 1 + Page 2)
+ * or 'first-only' (Page 1 Only: 1 sheet per learner).
+ *
+ * @param {string|null|undefined} rawMode
+ * @returns {'both'|'first-only'}
+ */
+export function normalizeReportPrintMode(rawMode) {
+  return rawMode === REPORT_PRINT_MODES.FIRST_ONLY
+    ? REPORT_PRINT_MODES.FIRST_ONLY
+    : REPORT_PRINT_MODES.BOTH;
+}
+
 /**
  * Formats learner attendance for report cards.
  * Returns an empty string when attendance is 0, negative, or blank so printed

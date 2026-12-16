@@ -38,6 +38,8 @@ import {
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
   applyDefaultTermSettings,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
   saveStudentReportTransaction,
   saveParentContactsTransaction,
   cleanupExpiredParentReportsInDoc,
@@ -144,8 +146,10 @@ export default function App() {
 
   const [printAll, setPrintAll] = useState(false);
   const [printSingleStudent, setPrintSingleStudent] = useState(null);
+  const [printPageMode, setPrintPageMode] = useState(REPORT_PRINT_MODES.BOTH);
 
-  const handlePrintAll = () => {
+  const handlePrintAll = (mode = REPORT_PRINT_MODES.BOTH) => {
+    setPrintPageMode(normalizeReportPrintMode(mode));
     setPrintAll(true);
     setTimeout(() => {
       window.print();
@@ -153,7 +157,8 @@ export default function App() {
     }, 250);
   };
 
-  const handlePrintSingle = (student) => {
+  const handlePrintSingle = (student, mode = REPORT_PRINT_MODES.BOTH) => {
+    setPrintPageMode(normalizeReportPrintMode(mode));
     setPrintSingleStudent(student);
     setTimeout(() => {
       window.print();
@@ -1731,6 +1736,7 @@ if (userProfile?.isSeniorSuperUser) {
                 currentUser={currentUser}
                 institution={institution}
                 viewingTerm={viewingTerm}
+                pageMode={printPageMode}
               />
             ))
           ) : (
@@ -1742,6 +1748,7 @@ if (userProfile?.isSeniorSuperUser) {
               currentUser={currentUser}
               institution={institution}
               viewingTerm={viewingTerm}
+              pageMode={printPageMode}
             />
           )}
         </div>

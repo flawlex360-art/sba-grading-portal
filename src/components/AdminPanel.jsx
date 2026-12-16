@@ -37,6 +37,8 @@ import {
   DEFAULT_TERM_DATE,
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
   normalizeGatewayConfig,
   saveStudentReportTransaction,
   saveParentContactsTransaction,
@@ -443,6 +445,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
                 currentUser={printData.currentUser}
                 institution={institution}
                 viewingTerm={printData.metadata?.term}
+                pageMode={printData.printMode || REPORT_PRINT_MODES.BOTH}
               />
             ))
           ) : (
@@ -454,6 +457,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               currentUser={printData.currentUser}
               institution={institution}
               viewingTerm={printData.metadata?.term}
+              pageMode={printData.printMode || REPORT_PRINT_MODES.BOTH}
             />
           )}
         </div>
@@ -2650,24 +2654,26 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
               dropLists={classData.dropLists}
               institution={institution}
               onSave={handleSaveStudentReport}
-              onPrintAll={() => {
+              onPrintAll={(mode = REPORT_PRINT_MODES.BOTH) => {
                 setPrintData({ 
                   students: currentStudents, 
                   metadata: mergedMetadata, 
                   computedResults, 
                   teacherSubjects: tSubjects, 
-                  currentUser: { email: adminEmail, uid: selectedTeacherId } 
+                  currentUser: { email: adminEmail, uid: selectedTeacherId },
+                  printMode: normalizeReportPrintMode(mode),
                 });
                 setPrintAll(true);
                 setTimeout(() => window.print(), 300);
               }}
-              onPrintSingle={(s) => {
+              onPrintSingle={(s, mode = REPORT_PRINT_MODES.BOTH) => {
                 setPrintData({ 
                   students: [s], 
                   metadata: mergedMetadata, 
                   computedResults, 
                   teacherSubjects: tSubjects, 
-                  currentUser: { email: adminEmail, uid: selectedTeacherId } 
+                  currentUser: { email: adminEmail, uid: selectedTeacherId },
+                  printMode: normalizeReportPrintMode(mode),
                 });
                 setPrintSingleStudent(s);
                 setTimeout(() => window.print(), 300);

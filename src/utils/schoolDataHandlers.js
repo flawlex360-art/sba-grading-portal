@@ -33,6 +33,8 @@ import {
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
   applyDefaultTermSettings,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
 } from './parentReportHelpers.js';
 
 export {
@@ -48,6 +50,8 @@ export {
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
   applyDefaultTermSettings,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
 };
 
 /**

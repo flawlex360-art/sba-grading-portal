@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Save, Printer, User, Search, ChevronRight, FileCheck, Check } from 'lucide-react';
+import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen } from 'lucide-react';
 import ReportCard from './ReportCard';
 import ReportPaperPreview from './ReportPaperPreview';
 import { computeCumulativePromotion, resolveEffectiveParentAdvisory } from '../utils/calculations';
@@ -11,7 +11,17 @@ import {
   resolveSchoolLevel,
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
-import { DEFAULT_TIMES_OPEN } from '../utils/schoolDataHandlers';
+import { DEFAULT_TIMES_OPEN, REPORT_PRINT_MODES, normalizeReportPrintMode } from '../utils/schoolDataHandlers';
+
+const PRINT_MODE_STORAGE_KEY = 'reportCardPrintMode';
+
+function loadSavedPrintMode() {
+  try {
+    return normalizeReportPrintMode(window?.localStorage?.getItem(PRINT_MODE_STORAGE_KEY));
+  } catch {
+    return REPORT_PRINT_MODES.BOTH;
+  }
+}
 
 export default function ReportEditor({ 
   students, 
@@ -33,6 +43,7 @@ export default function ReportEditor({
 
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [printPageMode, setPrintPageMode] = useState(loadSavedPrintMode);
   
   // Local form state
   const [attendance, setAttendance] = useState(0);
@@ -219,14 +230,24 @@ export default function ReportEditor({
     }
   };
 
+  const handleSelectPrintMode = (mode) => {
+    const normalized = normalizeReportPrintMode(mode);
+    setPrintPageMode(normalized);
+    try {
+      window?.localStorage?.setItem(PRINT_MODE_STORAGE_KEY, normalized);
+    } catch {
+      // Ignore storage quota / private-mode restrictions
+    }
+  };
+
   const handlePrintSingle = () => {
     if (selectedStudent) {
-      onPrintSingle(selectedStudent);
+      onPrintSingle(selectedStudent, printPageMode);
     }
   };
 
   const handlePrintAll = () => {
-    onPrintAll();
+    onPrintAll(printPageMode);
   };
 
   // Filter students based on search query
@@ -278,8 +299,8 @@ export default function ReportEditor({
   return (
     <div className="space-y-6">
       
-      {/* Top Action Bar: Print All or Subject Teacher Read-Only Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 glass-card no-print">
+      {/* Top Action Bar: Print Mode Toggle + Print All or Subject Teacher Read-Only Banner */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 glass-card no-print">
         <div>
           <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-500">
             {isSubjectTeacherView ? "Learner Report Card Preview (Read-Only)" : "Report Card Batch Manager"}
@@ -287,7 +308,9 @@ export default function ReportEditor({
           <p className="text-[10px] text-zinc-400">
             {isSubjectTeacherView
               ? "Subject Teacher View — You can browse learners and preview their full report cards here. Remarks and attendance are managed by the Form Master."
-              : "All changes are saved automatically. Batch print all report cards here."}
+              : printPageMode === REPORT_PRINT_MODES.FIRST_ONLY
+                ? "Page 1 Only (1 sheet per learner) — prints results, attendance, conduct, remarks & signatures without Page 2."
+                : "Front & Back (2 pages per learner) — select 'Print on both sides (Flip on long edge)' in the print dialog for duplex printing."}
           </p>
         </div>
         {isSubjectTeacherView ? (
@@ -297,7 +320,43 @@ export default function ReportEditor({
             </span>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Print Layout Switch: Front & Back vs Page 1 Only */}
+            <div
+              role="group"
+              aria-label="Report card print pages"
+              className="inline-flex items-center rounded-lg bg-zinc-100 dark:bg-zinc-900 p-0.5 border border-zinc-200 dark:border-zinc-800"
+            >
+              <button
+                type="button"
+                aria-pressed={printPageMode === REPORT_PRINT_MODES.BOTH}
+                onClick={() => handleSelectPrintMode(REPORT_PRINT_MODES.BOTH)}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                  printPageMode === REPORT_PRINT_MODES.BOTH
+                    ? 'bg-white dark:bg-zinc-800 text-emerald-ink dark:text-emerald-400 shadow-sm'
+                    : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+                title="Include Page 1 and Page 2 (ready for Front & Back / two-sided printing)"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                Front &amp; Back
+              </button>
+              <button
+                type="button"
+                aria-pressed={printPageMode === REPORT_PRINT_MODES.FIRST_ONLY}
+                onClick={() => handleSelectPrintMode(REPORT_PRINT_MODES.FIRST_ONLY)}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                  printPageMode === REPORT_PRINT_MODES.FIRST_ONLY
+                    ? 'bg-white dark:bg-zinc-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+                title="Print only Page 1 (1 sheet per learner, omitting Page 2)"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Page 1 Only
+              </button>
+            </div>
+
             {selectedStudent && (
               <button
                 type="button"
@@ -709,6 +768,7 @@ export default function ReportEditor({
                 teacherSubjects={teacherSubjects}
                 viewingTerm={viewingTerm}
                 institution={institution}
+                pageMode={isSubjectTeacherView ? REPORT_PRINT_MODES.BOTH : printPageMode}
               />
             </ReportPaperPreview>
           ) : (
