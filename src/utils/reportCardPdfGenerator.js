@@ -278,8 +278,8 @@ function drawHeaderBlock(pdf, {
   crestPng,
 }) {
   const centerX = marginX + usableW / 2;
-  const logoSize = 16.5;
-  const centerMaxW = usableW - 40;
+  const logoSize = 18.5;
+  const centerMaxW = usableW - 44;
 
   if (coaPng) {
     addContainedImage(pdf, coaPng, marginX, startY, logoSize, logoSize, 'ghana_coa');
@@ -288,77 +288,77 @@ function drawHeaderBlock(pdf, {
     addContainedImage(pdf, crestPng, marginX + usableW - logoSize, startY, logoSize, logoSize, 'school_crest');
   }
 
-  let y = startY + 4.2;
+  let y = startY + 4.6;
   pdf.setTextColor(0, 0, 0);
   pdf.setFont('times', 'bold');
-  pdf.setFontSize(14.5);
+  pdf.setFontSize(15);
   pdf.text('GHANA EDUCATION SERVICE', centerX, y, { align: 'center' });
-  y += 4.3;
+  y += 4.9;
 
   const district = String(metadata?.district || '').trim().toUpperCase();
   if (district) {
     pdf.setFontSize(9.5);
     pdf.text(district, centerX, y, { align: 'center' });
-    y += 4.0;
+    y += 4.9;
   }
 
   const schoolName = String(metadata?.schoolName || 'SCHOOL NAME').trim().toUpperCase();
-  pdf.setFontSize(11.5);
-  y = drawCenteredTruncatedOrWrapped(pdf, schoolName, centerX, y, centerMaxW, 4.3);
+  pdf.setFontSize(12.2);
+  y = drawCenteredTruncatedOrWrapped(pdf, schoolName, centerX, y, centerMaxW, 4.7);
 
   // Thin divider above report subtitle
-  const dividerY = Math.max(y - 1.2, startY + 13.5);
-  pdf.setDrawColor(180, 180, 180);
-  pdf.setLineWidth(0.2);
-  pdf.line(marginX + 22, dividerY, marginX + usableW - 22, dividerY);
+  const dividerY = Math.max(y - 0.6, startY + 16.0);
+  pdf.setDrawColor(195, 195, 195);
+  pdf.setLineWidth(0.22);
+  pdf.line(marginX + 20, dividerY, marginX + usableW - 20, dividerY);
 
   pdf.setFont('times', 'bold');
-  pdf.setFontSize(10);
-  pdf.text(titleText.toUpperCase(), centerX, dividerY + 3.8, { align: 'center' });
+  pdf.setFontSize(10.5);
+  pdf.text(titleText.toUpperCase(), centerX, dividerY + 4.8, { align: 'center' });
 
-  const bottomY = Math.max(dividerY + 5.6, startY + logoSize + 1.5);
+  const bottomY = Math.max(dividerY + 7.2, startY + logoSize + 3.0);
   pdf.setDrawColor(0, 0, 0);
-  pdf.setLineWidth(0.6);
+  pdf.setLineWidth(0.65);
   pdf.line(marginX, bottomY, marginX + usableW, bottomY);
   return bottomY + 3.2;
 }
 
 function drawBioGrid(pdf, { marginX, usableW, startY, rows }) {
-  const colGap = 8;
+  const colGap = 9;
   const colW = (usableW - colGap) / 2;
-  const rowH = 5.6;
+  const rowH = 6.7;
   let y = startY;
 
   rows.forEach(([leftLabel, leftVal, rightLabel, rightVal]) => {
-    const leftLabelW = 31;
-    const rightLabelW = 35;
+    const leftLabelW = 32;
+    const rightLabelW = 37;
 
     // Left pair
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9);
+    pdf.setFontSize(9.2);
     pdf.setTextColor(0, 0, 0);
     pdf.text(leftLabel, marginX, y);
     pdf.setFont('times', 'bold');
-    drawFittedSingleLine(pdf, leftVal || '', marginX + leftLabelW + 1, y, colW - leftLabelW - 2, 10, 7.5);
-    pdf.setDrawColor(110, 110, 110);
-    pdf.setLineWidth(0.2);
-    pdf.line(marginX + leftLabelW, y + 1.1, marginX + colW, y + 1.1);
+    drawFittedSingleLine(pdf, leftVal || '', marginX + leftLabelW + 1, y, colW - leftLabelW - 2, 10.5, 7.8);
+    pdf.setDrawColor(115, 115, 115);
+    pdf.setLineWidth(0.22);
+    pdf.line(marginX + leftLabelW, y + 1.2, marginX + colW, y + 1.2);
 
     // Right pair
     const rx = marginX + colW + colGap;
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9);
+    pdf.setFontSize(9.2);
     pdf.text(rightLabel, rx, y);
-    drawFittedSingleLine(pdf, rightVal || '', rx + rightLabelW + 1, y, colW - rightLabelW - 2, 10, 7.5);
-    pdf.line(rx + rightLabelW, y + 1.1, rx + colW, y + 1.1);
+    drawFittedSingleLine(pdf, rightVal || '', rx + rightLabelW + 1, y, colW - rightLabelW - 2, 10.5, 7.8);
+    pdf.line(rx + rightLabelW, y + 1.2, rx + colW, y + 1.2);
 
     y += rowH;
   });
 
-  pdf.setDrawColor(190, 190, 190);
-  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(200, 200, 200);
+  pdf.setLineWidth(0.22);
   pdf.line(marginX, y - 1.4, marginX + usableW, y - 1.4);
-  return y + 2.2;
+  return y + 3.0;
 }
 
 function drawConductAndRemarksBox(pdf, {
@@ -374,9 +374,9 @@ function drawConductAndRemarksBox(pdf, {
   compact = false,
 }) {
   const rows = [
-    { label: 'CONDUCT:', value: String(conduct || '').trim() || 'N/A', bold: false },
-    { label: 'INTEREST:', value: String(interest || '').trim() || 'N/A', bold: false },
-    { label: remarksLabel.toUpperCase(), value: String(remarks || '').trim() || 'N/A', bold: false },
+    { label: 'CONDUCT:', value: String(conduct || '').trim() || 'N/A', bold: true },
+    { label: 'INTEREST:', value: String(interest || '').trim() || 'N/A', bold: true },
+    { label: remarksLabel.toUpperCase(), value: String(remarks || '').trim() || 'N/A', bold: true },
   ];
   if (promotionDisplay?.value) {
     rows.push({
@@ -386,13 +386,13 @@ function drawConductAndRemarksBox(pdf, {
     });
   }
 
-  const padX = 3.5;
-  const padY = compact ? 2.4 : 3.0;
-  const labelW = 50;
+  const padX = 4.0;
+  const padY = compact ? 2.8 : 3.8;
+  const labelW = 58;
   const valueW = usableW - padX * 2 - labelW - 2;
-  const fontSize = compact ? 9.5 : 10.2;
-  const lineH = compact ? 4.2 : 4.6;
-  const rowGap = compact ? 1.8 : 2.3;
+  const fontSize = compact ? 9.8 : 10.8;
+  const lineH = compact ? 4.4 : 5.0;
+  const rowGap = compact ? 2.3 : 3.4;
 
   // Measure wrapped lines first so the box height is exact and never collides with signatures
   const prepared = rows.map((r) => {
@@ -403,19 +403,19 @@ function drawConductAndRemarksBox(pdf, {
   });
 
   const totalContentH = prepared.reduce((acc, r) => acc + r.lines.length * lineH + rowGap, 0) - rowGap;
-  const boxH = Math.min(totalContentH + padY * 2 + 1, Math.max(20, maxBottomY - startY));
+  const boxH = Math.min(totalContentH + padY * 2 + 1.2, Math.max(22, maxBottomY - startY));
 
   pdf.setFillColor(250, 250, 250);
-  pdf.setDrawColor(100, 100, 100);
-  pdf.setLineWidth(0.3);
+  pdf.setDrawColor(115, 115, 115);
+  pdf.setLineWidth(0.32);
   pdf.roundedRect(marginX, startY, usableW, boxH, 1.5, 1.5, 'FD');
 
-  let y = startY + padY + 3.2;
+  let y = startY + padY + 3.4;
   prepared.forEach((r) => {
     if (y > startY + boxH - 1.5) return;
     pdf.setTextColor(0, 0, 0);
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(compact ? 8.8 : 9.4);
+    pdf.setFontSize(compact ? 9.0 : 9.6);
     pdf.text(r.label, marginX + padX, y);
 
     pdf.setFont('times', r.bold ? 'bold' : 'normal');
@@ -425,9 +425,9 @@ function drawConductAndRemarksBox(pdf, {
       pdf.text(line, valX, y + idx * lineH);
     });
 
-    const underlineY = y + (r.lines.length - 1) * lineH + 1.1;
+    const underlineY = y + (r.lines.length - 1) * lineH + 1.2;
     pdf.setDrawColor(125, 125, 125);
-    pdf.setLineWidth(0.2);
+    pdf.setLineWidth(0.22);
     pdf.line(valX, underlineY, marginX + usableW - padX, underlineY);
 
     y += r.lines.length * lineH + rowGap;
@@ -446,28 +446,28 @@ function drawSignaturesAndFooter(pdf, {
   headTeacherName,
   totalPages,
 }) {
-  const footerY = pageH - 8.5;
-  const maxSigLineY = footerY - 13.5;
-  // Sit gracefully below the Conduct/Remarks box (preventing an awkward huge gap) while NEVER spilling past Page 1
+  // Flow signatures & Page 1 footer directly beneath the Conduct/Remarks card (matching Print Preview!)
+  // while mathematically clamping inside Page 1 so they can NEVER spill onto Page 2.
+  const maxSigLineY = pageH - 22.0;
   const sigLineY =
     contentBottomY !== null
-      ? Math.min(maxSigLineY, Math.max(contentBottomY + 22, maxSigLineY - 26))
+      ? Math.min(maxSigLineY, contentBottomY + 17.5)
       : maxSigLineY;
 
   const leftCenterX = marginX + usableW * 0.25;
   const rightCenterX = marginX + usableW * 0.75;
-  const lineHalfW = 31;
+  const lineHalfW = 33;
 
   pdf.setDrawColor(0, 0, 0);
-  pdf.setLineWidth(0.45);
+  pdf.setLineWidth(0.5);
   pdf.line(leftCenterX - lineHalfW, sigLineY, leftCenterX + lineHalfW, sigLineY);
   pdf.line(rightCenterX - lineHalfW, sigLineY, rightCenterX + lineHalfW, sigLineY);
 
   pdf.setTextColor(0, 0, 0);
   pdf.setFont('times', 'bold');
-  pdf.setFontSize(9.2);
-  pdf.text(teacherLabel.toUpperCase(), leftCenterX, sigLineY + 4.1, { align: 'center' });
-  pdf.text("HEADTEACHER'S SIGNATURE", rightCenterX, sigLineY + 4.1, { align: 'center' });
+  pdf.setFontSize(9.5);
+  pdf.text(teacherLabel.toUpperCase(), leftCenterX, sigLineY + 4.4, { align: 'center' });
+  pdf.text("HEADTEACHER'S SIGNATURE", rightCenterX, sigLineY + 4.4, { align: 'center' });
 
   const rawTeacher = String(teacherName || '').trim();
   const displayTeacher =
@@ -475,18 +475,20 @@ function drawSignaturesAndFooter(pdf, {
   const displayHead = String(headTeacherName || '').trim().toUpperCase();
 
   pdf.setFont('times', 'bold');
-  pdf.setFontSize(9.5);
+  pdf.setFontSize(10.0);
   if (displayTeacher) {
-    drawFittedSingleLine(pdf, displayTeacher, leftCenterX, sigLineY + 8.3, usableW * 0.46, 9.5, 7.5, 'center');
+    drawFittedSingleLine(pdf, displayTeacher, leftCenterX, sigLineY + 9.2, usableW * 0.46, 10.0, 7.8, 'center');
   }
   if (displayHead) {
-    drawFittedSingleLine(pdf, displayHead, rightCenterX, sigLineY + 8.3, usableW * 0.46, 9.5, 7.5, 'center');
+    drawFittedSingleLine(pdf, displayHead, rightCenterX, sigLineY + 9.2, usableW * 0.46, 10.0, 7.8, 'center');
   }
 
-  // Page 1 footer: NO Madifor attribution on Page 1 (Page 2 only!)
-  pdf.setDrawColor(190, 190, 190);
-  pdf.setLineWidth(0.2);
-  pdf.line(marginX, footerY - 3.6, marginX + usableW, footerY - 3.6);
+  // Page 1 footer directly beneath the printed names (NO Madifor attribution on Page 1!)
+  const footerLineY = Math.min(pageH - 12.2, sigLineY + 13.5);
+  const footerY = footerLineY + 3.8;
+  pdf.setDrawColor(200, 200, 200);
+  pdf.setLineWidth(0.22);
+  pdf.line(marginX, footerLineY, marginX + usableW, footerLineY);
   pdf.setFont('times', 'bold');
   pdf.setFontSize(8.5);
   pdf.text(`Page 1 of ${totalPages}`, marginX + usableW, footerY, { align: 'right' });
@@ -718,11 +720,12 @@ function drawPage2Continuation(pdf, {
     pdf.text(lbl, sx, sigY + 3.4);
   });
 
-  // Page 2 Footer (retains Madifor Technologies attribution)
-  const footerY = pageH - 8.5;
-  pdf.setDrawColor(190, 190, 190);
-  pdf.setLineWidth(0.2);
-  pdf.line(marginX, footerY - 3.6, marginX + usableW, footerY - 3.6);
+  // Page 2 Footer directly below the Acknowledgment Slip (matching Print Preview!)
+  const footerLineY = Math.min(pageH - 12.2, y + slipH + 9.0);
+  const footerY = footerLineY + 3.8;
+  pdf.setDrawColor(200, 200, 200);
+  pdf.setLineWidth(0.22);
+  pdf.line(marginX, footerLineY, marginX + usableW, footerLineY);
   pdf.setFont('times', 'italic');
   pdf.setFontSize(8.2);
   pdf.setTextColor(80, 80, 80);
@@ -748,7 +751,7 @@ function renderSbaStudentPages(pdf, {
   coaPng,
   crestPng,
 }) {
-  const marginX = 10;
+  const marginX = 9.0;
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
   const usableW = pageW - marginX * 2;
@@ -773,7 +776,7 @@ function renderSbaStudentPages(pdf, {
   let y = drawHeaderBlock(pdf, {
     marginX,
     usableW,
-    startY: 22,
+    startY: 20,
     titleText: "Learner's Terminal Report Card",
     metadata,
     coaPng,
@@ -784,7 +787,7 @@ function renderSbaStudentPages(pdf, {
   y = drawBioGrid(pdf, {
     marginX,
     usableW,
-    startY: y + 8.5,
+    startY: y + 8.0,
     rows: [
       ['NAME:', String(student.name || '').toUpperCase(), 'CLASS POSITION:', result.overallRank || '—'],
       ['CLASS:', metadata?.classLevel || '', 'NO. ON ROLL:', String(rollCount)],
@@ -793,22 +796,32 @@ function renderSbaStudentPages(pdf, {
     ],
   });
 
-  // 3. Subjects Table (mathematically sized so Page 1 ALWAYS fits cleanly above Conduct & Signatures!)
+  // 3. Subjects Table (matching ReportCard.jsx Print Preview columns, headers, and bold legibility)
+  const wSubject = usableW * 0.34;
+  const wSba = usableW * 0.11;
+  const wExams = usableW * 0.11;
+  const wTotal = usableW * 0.115;
+  const wGrade = usableW * 0.085;
+  const wRank = usableW * 0.08;
+  const wRemarks = usableW - (wSubject + wSba + wExams + wTotal + wGrade + wRank);
+
   const cols = [
-    { label: 'SUBJECT', w: 64, align: 'left' },
-    { label: 'SBA\n(50%)', w: 20, align: 'center' },
-    { label: 'EXAMS\n(50%)', w: 20, align: 'center' },
-    { label: 'TOTAL\n(100%)', w: 21, align: 'center' },
-    { label: 'GRADE', w: 16, align: 'center' },
-    { label: 'RANK', w: 16, align: 'center' },
-    { label: 'REMARKS', w: usableW - 157, align: 'left' },
+    { label: 'SUBJECT', w: wSubject, align: 'left' },
+    { label: 'SBA SCORE\n(50%)', w: wSba, align: 'center' },
+    { label: 'EXAMS\nSCORE\n(50%)', w: wExams, align: 'center' },
+    { label: 'TOTAL\nSCORE\n(100%)', w: wTotal, align: 'center' },
+    { label: 'GRADE', w: wGrade, align: 'center' },
+    { label: 'RANK', w: wRank, align: 'center' },
+    { label: 'REMARKS', w: wRemarks, align: 'left' },
   ];
 
-  const reservedBelowTable = (hasPromotionRow ? 46 : 39) + 27 + 14; // Conduct box + Signatures + Totals + breathing room
+  const reservedBelowTable = (hasPromotionRow ? 46 : 38) + 34 + 16; // Conduct box + Signatures + Totals + breathing room
   const availableTableH = pageH - reservedBelowTable - y;
-  const headerH = 9.5;
+  const headerH = 13.4;
   const subCount = Math.max(subjects.length, 1);
-  const rowH = Math.max(5.6, Math.min(8.4, (availableTableH - headerH) / subCount));
+  const preferredRowH =
+    subCount <= 8 ? 9.8 : subCount === 9 ? 9.0 : subCount === 10 ? 8.2 : 7.4;
+  const rowH = Math.max(6.0, Math.min(preferredRowH, (availableTableH - headerH) / subCount));
   const tableStartY = y;
 
   // Table header
@@ -819,25 +832,25 @@ function renderSbaStudentPages(pdf, {
 
   let cx = marginX;
   pdf.setFont('times', 'bold');
-  pdf.setFontSize(8.2);
+  pdf.setFontSize(8.3);
   pdf.setTextColor(0, 0, 0);
   cols.forEach((col, i) => {
     if (i > 0) pdf.line(cx, y, cx, y + headerH);
     const lines = col.label.split('\n');
-    const tx = col.align === 'center' ? cx + col.w / 2 : cx + 2.2;
-    if (lines.length === 1) {
-      pdf.text(lines[0], tx, y + headerH / 2 + 1.2, { align: col.align });
-    } else {
-      pdf.text(lines[0], tx, y + 3.8, { align: col.align });
-      pdf.text(lines[1], tx, y + 7.5, { align: col.align });
-    }
+    const tx = col.align === 'center' ? cx + col.w / 2 : cx + 2.4;
+    const lineStep = 3.5;
+    const totalTextH = (lines.length - 1) * lineStep;
+    const firstLineY = y + headerH / 2 - totalTextH / 2 + 1.1;
+    lines.forEach((ln, li) => {
+      pdf.text(ln, tx, firstLineY + li * lineStep, { align: col.align });
+    });
     cx += col.w;
   });
   y += headerH;
 
-  // Table body rows
-  const rowFontSize = rowH < 6.4 ? 8.8 : 9.6;
-  pdf.setLineWidth(0.22);
+  // Table body rows (bold typography matches Book Antiqua font-semibold print richness)
+  const rowFontSize = rowH < 7.0 ? 9.4 : rowH < 8.4 ? 10.0 : 10.6;
+  pdf.setLineWidth(0.25);
   subjects.forEach((sub) => {
     const subRes = result.subjects?.[sub.key] || {
       scaledSba: 0,
@@ -851,22 +864,22 @@ function renderSbaStudentPages(pdf, {
     pdf.rect(marginX, y, usableW, rowH);
     const cells = [
       { text: sub.name, bold: true },
-      { text: Number(subRes.scaledSba || 0).toFixed(1), bold: false },
-      { text: Number(subRes.scaledExam || 0).toFixed(1), bold: false },
+      { text: Number(subRes.scaledSba || 0).toFixed(1), bold: true },
+      { text: Number(subRes.scaledExam || 0).toFixed(1), bold: true },
       { text: Number(subRes.total || 0).toFixed(1), bold: true },
       { text: String(subRes.grade || ''), bold: true },
-      { text: String(subRes.rank || ''), bold: false },
-      { text: String(subRes.remark || ''), bold: false },
+      { text: String(subRes.rank || ''), bold: true },
+      { text: String(subRes.remark || ''), bold: true },
     ];
 
     let rx = marginX;
-    const textY = y + rowH / 2 + 1.2;
+    const textY = y + rowH / 2 + 1.25;
     cells.forEach((cell, i) => {
       const col = cols[i];
       if (i > 0) pdf.line(rx, y, rx, y + rowH);
       pdf.setFont('times', cell.bold ? 'bold' : 'normal');
-      const tx = col.align === 'center' ? rx + col.w / 2 : rx + 2.2;
-      drawFittedSingleLine(pdf, cell.text, tx, textY, col.w - 3.6, rowFontSize, 7.2, col.align);
+      const tx = col.align === 'center' ? rx + col.w / 2 : rx + 2.4;
+      drawFittedSingleLine(pdf, cell.text, tx, textY, col.w - 3.8, rowFontSize, 7.5, col.align);
       rx += col.w;
     });
     y += rowH;
@@ -875,67 +888,67 @@ function renderSbaStudentPages(pdf, {
   // Heavy outer border around subject table
   pdf.setLineWidth(0.5);
   pdf.rect(marginX, tableStartY, usableW, y - tableStartY);
-  y += 3.2;
+  y += 3.0;
 
   // 4. Totals Summary Strip (Overall Score [+ Aggregate for JHS] + Attendance with blank-on-zero pen line)
-  const stripH = 9.0;
+  const stripH = 9.8;
   pdf.setFillColor(250, 250, 250);
   pdf.setDrawColor(0, 0, 0);
   pdf.setLineWidth(0.45);
   pdf.roundedRect(marginX, y, usableW, stripH, 1.2, 1.2, 'FD');
 
-  const stripTextY = y + 5.9;
+  const stripTextY = y + 6.3;
   const displayAttendance = formatReportAttendanceValue(student.attendance);
 
   const drawAttendanceText = (xStart) => {
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9.5);
+    pdf.setFontSize(9.8);
     pdf.text('ATTENDANCE:', xStart, stripTextY);
-    const valX = xStart + pdf.getTextWidth('ATTENDANCE:') + 1.6;
+    const valX = xStart + pdf.getTextWidth('ATTENDANCE:') + 1.8;
     if (displayAttendance) {
       pdf.setFont('times', 'bold');
-      pdf.setFontSize(10.5);
+      pdf.setFontSize(10.8);
       pdf.text(displayAttendance, valX, stripTextY);
       const valW = pdf.getTextWidth(displayAttendance);
       pdf.setFont('times', 'normal');
-      pdf.setFontSize(9.2);
-      pdf.text(`OUT OF ${overallMax}`, valX + valW + 1.6, stripTextY);
+      pdf.setFontSize(9.6);
+      pdf.text(`OUT OF ${overallMax}`, valX + valW + 1.8, stripTextY);
     } else {
       // Blank writable line for pen entry when attendance is 0
       pdf.setDrawColor(80, 80, 80);
-      pdf.setLineWidth(0.3);
-      pdf.line(valX, stripTextY + 0.8, valX + 12, stripTextY + 0.8);
+      pdf.setLineWidth(0.32);
+      pdf.line(valX, stripTextY + 0.8, valX + 12.5, stripTextY + 0.8);
       pdf.setFont('times', 'normal');
-      pdf.setFontSize(9.2);
-      pdf.text(`OUT OF ${overallMax}`, valX + 13.8, stripTextY);
+      pdf.setFontSize(9.6);
+      pdf.text(`OUT OF ${overallMax}`, valX + 14.3, stripTextY);
     }
   };
 
   if (isJhsReport) {
     // 3-section bar: Overall Score | Aggregate | Attendance
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9.5);
-    pdf.text('OVERALL SCORE:', marginX + 3.5, stripTextY);
-    const sValX = marginX + 3.5 + pdf.getTextWidth('OVERALL SCORE:') + 1.6;
-    pdf.setFontSize(10.5);
+    pdf.setFontSize(9.8);
+    pdf.text('OVERALL SCORE:', marginX + 3.8, stripTextY);
+    const sValX = marginX + 3.8 + pdf.getTextWidth('OVERALL SCORE:') + 1.6;
+    pdf.setFontSize(10.8);
     const totalStr = Number(result.overallTotal || 0).toFixed(1);
     pdf.text(totalStr, sValX, stripTextY);
     const totalW = pdf.getTextWidth(totalStr);
     pdf.setFont('times', 'normal');
-    pdf.setFontSize(9.0);
+    pdf.setFontSize(9.5);
     pdf.text(`OUT OF ${maxScore}`, sValX + totalW + 1.6, stripTextY);
 
     // Center divider & Aggregate
-    const div1X = marginX + 83;
-    const div2X = marginX + 125;
+    const div1X = marginX + 84;
+    const div2X = marginX + 127;
     pdf.setDrawColor(160, 160, 160);
     pdf.setLineWidth(0.25);
-    pdf.line(div1X, y + 1.5, div1X, y + stripH - 1.5);
-    pdf.line(div2X, y + 1.5, div2X, y + stripH - 1.5);
+    pdf.line(div1X, y + 1.6, div1X, y + stripH - 1.6);
+    pdf.line(div2X, y + 1.6, div2X, y + stripH - 1.6);
 
     const aggCenterX = (div1X + div2X) / 2;
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9.5);
+    pdf.setFontSize(9.8);
     const aggText = `AGGREGATE: ${jhsAggregate?.formatted || '—'}`;
     pdf.text(aggText, aggCenterX, stripTextY, { align: 'center' });
 
@@ -943,24 +956,24 @@ function renderSbaStudentPages(pdf, {
   } else {
     // 2-section bar: Overall Score | Attendance
     pdf.setFont('times', 'bold');
-    pdf.setFontSize(9.8);
-    pdf.text('OVERALL SCORE:', marginX + 4, stripTextY);
-    const sValX = marginX + 4 + pdf.getTextWidth('OVERALL SCORE:') + 1.8;
-    pdf.setFontSize(10.8);
+    pdf.setFontSize(10.0);
+    pdf.text('OVERALL SCORE:', marginX + 4.0, stripTextY);
+    const sValX = marginX + 4.0 + pdf.getTextWidth('OVERALL SCORE:') + 1.8;
+    pdf.setFontSize(11.0);
     const totalStr = Number(result.overallTotal || 0).toFixed(1);
     pdf.text(totalStr, sValX, stripTextY);
     const totalW = pdf.getTextWidth(totalStr);
     pdf.setFont('times', 'normal');
-    pdf.setFontSize(9.5);
+    pdf.setFontSize(9.8);
     pdf.text(`OUT OF ${maxScore}`, sValX + totalW + 1.8, stripTextY);
 
-    drawAttendanceText(marginX + usableW * 0.54);
+    drawAttendanceText(marginX + usableW * 0.52);
   }
 
-  y += stripH + 4.0;
+  y += stripH + 3.4;
 
   // 5. Conduct, Interest, Class Teacher's Remarks & Optional Term 3 Promotion
-  const signaturesTopLimit = pageH - 27.5;
+  const signaturesTopLimit = pageH - 36.0;
   const conductBottomY = drawConductAndRemarksBox(pdf, {
     marginX,
     usableW,
@@ -971,7 +984,7 @@ function renderSbaStudentPages(pdf, {
     remarks: student.remarks,
     remarksLabel: "Class Teacher's Remarks:",
     promotionDisplay,
-    compact: subjects.length >= 11 || hasPromotionRow,
+    compact: subjects.length >= 11 || (subjects.length >= 10 && hasPromotionRow),
   });
 
   // 6. Locked Signatures & Page 1 Footer
@@ -1026,7 +1039,7 @@ function renderKgStudentPages(pdf, {
   coaPng,
   crestPng,
 }) {
-  const marginX = 10;
+  const marginX = 9.0;
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
   const usableW = pageW - marginX * 2;
@@ -1034,9 +1047,6 @@ function renderKgStudentPages(pdf, {
   const overallMax = metadata?.timesOpen || DEFAULT_TIMES_OPEN;
   const learnerDob = student?.dateOfBirth || student?.dob || '';
   const ageYears = learnerDob ? calculateAgeFromDob(learnerDob) : null;
-  const ageDobText = learnerDob
-    ? `${ageYears !== null ? `${ageYears} yrs ` : ''}(${formatPdfDate(learnerDob)})`
-    : '—';
 
   const resolvedPromotedTo =
     viewingTerm === 'Term 3'
@@ -1048,8 +1058,8 @@ function renderKgStudentPages(pdf, {
   let y = drawHeaderBlock(pdf, {
     marginX,
     usableW,
-    startY: 22,
-    titleText: 'Kindergarten Developmental Report Card',
+    startY: 20,
+    titleText: 'Kindergarten Developmental Progress Report',
     metadata,
     coaPng,
     crestPng,
@@ -1059,9 +1069,9 @@ function renderKgStudentPages(pdf, {
   y = drawBioGrid(pdf, {
     marginX,
     usableW,
-    startY: y + 8.5,
+    startY: y + 8.0,
     rows: [
-      ['NAME:', String(student.name || '').toUpperCase(), 'AGE / DOB:', ageDobText],
+      ['NAME:', String(student.name || '').toUpperCase(), 'LEARNER AGE:', ageYears !== null ? `${ageYears} Years` : 'N/A'],
       ['CLASS:', metadata?.classLevel || '', 'NO. ON ROLL:', String(rollCount)],
       ['ACADEMIC YEAR:', metadata?.academicYear || '', 'TERM:', displayTerm],
       ['DATE:', formatPdfDate(metadata?.date), 'NEXT TERM BEGINS:', formatPdfDate(metadata?.nextTermBegins)],
@@ -1207,7 +1217,7 @@ function renderKgStudentPages(pdf, {
     marginX,
     usableW,
     startY: y,
-    maxBottomY: pageH - 27.5,
+    maxBottomY: pageH - 36.0,
     conduct: student.conduct,
     interest: student.interest,
     remarks: student.remarks,
