@@ -100,18 +100,18 @@ export function ReportConductRemarksSection({
   return (
     <div
       className={`border border-zinc-500 rounded bg-zinc-50/50 break-inside-avoid ${
-        compact ? 'px-3 py-1.5 space-y-1' : 'px-3.5 py-2 space-y-1.5'
+        compact ? 'px-2.5 py-1 space-y-0.5' : 'px-3 py-1.5 space-y-1'
       }`}
     >
       {rows.map((row) => (
         <div
           key={row.label}
-          className="flex flex-row items-baseline gap-2.5 min-w-0"
+          className="flex flex-row items-baseline gap-2 min-w-0 leading-tight"
         >
           <span
             className={`${
-              compact ? 'text-[12.5px] w-[205px]' : 'text-[13.5px] w-[218px]'
-            } text-black font-bold uppercase shrink-0 whitespace-nowrap`}
+              compact ? 'text-[12px] w-[200px]' : 'text-[13px] w-[212px]'
+            } text-black font-bold uppercase shrink-0 whitespace-nowrap leading-tight`}
           >
             {row.label}
           </span>
@@ -119,8 +119,8 @@ export function ReportConductRemarksSection({
             className={`${
               row.boldValue ? 'font-bold' : 'font-semibold'
             } ${
-              compact ? 'text-[13.5px] leading-tight' : 'text-[15px] leading-snug'
-            } text-black border-b border-zinc-500 flex-1 min-w-0 pb-0.5`}
+              compact ? 'text-[13px] leading-tight' : 'text-[14px] leading-tight'
+            } text-black border-b border-zinc-500 flex-1 min-w-0 pb-0`}
           >
             {row.value}
           </span>
@@ -148,22 +148,22 @@ export function ReportSignaturesBlock({
   const displayHeadTeacherName = String(headTeacherName || '').trim().toUpperCase();
 
   return (
-    <div className={`break-inside-avoid ${compact ? 'pt-1' : 'pt-2'}`}>
-      <div className="grid grid-cols-2 gap-10 text-center uppercase">
-        <div className={`${compact ? 'pt-4' : 'pt-6'} space-y-0.5`}>
-          <div className="border-t-[1.5px] border-black pt-1 mx-auto max-w-[235px]" />
-          <div className="text-[12.5px] font-bold text-black tracking-wide">{teacherLabel}</div>
+    <div className={`break-inside-avoid ${compact ? 'pt-1' : 'pt-1.5'}`}>
+      <div className="grid grid-cols-2 gap-10 text-center uppercase leading-tight">
+        <div className={`${compact ? 'pt-3.5' : 'pt-5'} space-y-0.5`}>
+          <div className="border-t-[1.5px] border-black pt-0.5 mx-auto max-w-[235px]" />
+          <div className="text-[12px] font-bold text-black tracking-wide leading-tight">{teacherLabel}</div>
           {displayTeacherName && (
-            <div className="text-[13.5px] text-black uppercase font-semibold">{displayTeacherName}</div>
+            <div className="text-[13px] text-black uppercase font-semibold leading-tight">{displayTeacherName}</div>
           )}
         </div>
-        <div className={`${compact ? 'pt-4' : 'pt-6'} space-y-0.5`}>
-          <div className="border-t-[1.5px] border-black pt-1 mx-auto max-w-[235px]" />
-          <div className="text-[12.5px] font-bold text-black tracking-wide">
+        <div className={`${compact ? 'pt-3.5' : 'pt-5'} space-y-0.5`}>
+          <div className="border-t-[1.5px] border-black pt-0.5 mx-auto max-w-[235px]" />
+          <div className="text-[12px] font-bold text-black tracking-wide leading-tight">
             Headteacher&apos;s Signature
           </div>
           {displayHeadTeacherName && (
-            <div className="text-[13.5px] text-black uppercase font-semibold">{displayHeadTeacherName}</div>
+            <div className="text-[13px] text-black uppercase font-semibold leading-tight">{displayHeadTeacherName}</div>
           )}
         </div>
       </div>
