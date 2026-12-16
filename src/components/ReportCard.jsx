@@ -199,8 +199,8 @@ export default function ReportCard({
           </h4>
         </div>
 
-        {/* 2. Metadata Grid */}
-        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[12.5px] font-semibold pb-2 border-b border-zinc-300">
+        {/* 2. Metadata Grid (leaves ~2 lines of breathing room below the header divider) */}
+        <div className="report-bio-grid pt-5 print:pt-0 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[12.5px] font-semibold pb-2 border-b border-zinc-300">
           <div className="flex gap-2 items-end min-w-0">
             <span className="text-black font-bold uppercase w-[124px] shrink-0 whitespace-nowrap">Name:</span>
             <span className="font-bold text-[14px] border-b border-zinc-500 flex-1 min-w-0 pb-0.5 leading-tight">{student.name}</span>

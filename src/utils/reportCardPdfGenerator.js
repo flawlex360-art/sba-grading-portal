@@ -780,11 +780,11 @@ function renderSbaStudentPages(pdf, {
     crestPng,
   });
 
-  // 2. Bio Grid
+  // 2. Bio Grid (leave ~2 lines below the thick horizontal header line)
   y = drawBioGrid(pdf, {
     marginX,
     usableW,
-    startY: y + 1.5,
+    startY: y + 8.5,
     rows: [
       ['NAME:', String(student.name || '').toUpperCase(), 'CLASS POSITION:', result.overallRank || '—'],
       ['CLASS:', metadata?.classLevel || '', 'NO. ON ROLL:', String(rollCount)],
@@ -1055,11 +1055,11 @@ function renderKgStudentPages(pdf, {
     crestPng,
   });
 
-  // 2. Bio Grid
+  // 2. Bio Grid (leave ~2 lines below the thick horizontal header line)
   y = drawBioGrid(pdf, {
     marginX,
     usableW,
-    startY: y + 1.5,
+    startY: y + 8.5,
     rows: [
       ['NAME:', String(student.name || '').toUpperCase(), 'AGE / DOB:', ageDobText],
       ['CLASS:', metadata?.classLevel || '', 'NO. ON ROLL:', String(rollCount)],

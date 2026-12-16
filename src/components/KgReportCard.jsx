@@ -141,8 +141,8 @@ export default function KgReportCard({
           </h4>
         </div>
 
-        {/* 2. Learner Bio Grid */}
-        <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[12.5px] font-semibold pb-1.5 border-b border-zinc-300">
+        {/* 2. Learner Bio Grid (leaves ~2 lines of breathing room below the header divider) */}
+        <div className="report-bio-grid pt-5 print:pt-0 grid grid-cols-2 gap-x-6 gap-y-1 text-[12.5px] font-semibold pb-1.5 border-b border-zinc-300">
           <div className="flex gap-2 items-end">
             <span className="text-black font-bold uppercase w-[124px] shrink-0 whitespace-nowrap">Name:</span>
             <span className="font-bold text-[14px] border-b border-zinc-500 flex-1 pb-0.5 leading-tight">{student.name}</span>

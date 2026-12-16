@@ -148,6 +148,10 @@
     margin-top: 8px !important;
   }
 
+  .report-page-section > .report-bio-grid {
+    margin-top: 28px !important;
+  }
+
   .report-page-section.report-page-2 > * + * {
     margin-top: 6px !important;
   }
