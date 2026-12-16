@@ -574,6 +574,99 @@ export function computeClassSubjectTogglePlan({
 }
 
 /**
+ * Computes surgical Firestore patches for only the school default fields that actually changed
+ * (headTeacherName, timesOpen, termDate, nextTermBegins), preventing unnecessary overwrites
+ * of teacher-customized dates when only the Headteacher's Name or Days Open is edited.
+ * @param {object} params
+ * @returns {{ instPatch: object, classDocPatch: object, hasChanges: boolean, invalidReason: string|null, committedSnapshot: object }}
+ */
+export function buildSchoolSettingsDiffPatch({
+  nextValues = {},
+  prevValues = {},
+  nowIso = new Date().toISOString(),
+} = {}) {
+  const nextHead = String(nextValues?.headTeacherName ?? '').trim();
+  const prevHead = String(prevValues?.headTeacherName ?? '').trim();
+
+  const nextDaysStr = sanitizeWholeNumberInput(nextValues?.timesOpen);
+  const nextDaysNum = parseInt(nextDaysStr, 10);
+  const prevDaysStr = sanitizeWholeNumberInput(prevValues?.timesOpen);
+  const prevDaysNum = parseInt(prevDaysStr, 10);
+
+  const nextDate = String(nextValues?.termDate || '').trim();
+  const prevDate = String(prevValues?.termDate || '').trim();
+
+  const nextReopen = String(nextValues?.nextTermBegins || '').trim();
+  const prevReopen = String(prevValues?.nextTermBegins || '').trim();
+
+  const daysValid =
+    nextDaysStr.length > 0 && Number.isFinite(nextDaysNum) && nextDaysNum >= 1 && nextDaysNum <= 365;
+  const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(nextDate);
+  const reopenValid = /^\d{4}-\d{2}-\d{2}$/.test(nextReopen);
+
+  const headChanged = nextHead !== prevHead;
+  const daysChanged = daysValid && nextDaysNum !== prevDaysNum;
+  const dateChanged = dateValid && nextDate !== prevDate;
+  const reopenChanged = reopenValid && nextReopen !== prevReopen;
+
+  const instPatch = {};
+  const classDocPatch = {};
+  const committedSnapshot = {
+    headTeacherName: prevHead,
+    timesOpen: prevDaysStr || String(DEFAULT_TIMES_OPEN),
+    termDate: prevDate || DEFAULT_TERM_DATE,
+    nextTermBegins: prevReopen || DEFAULT_NEXT_TERM_BEGINS,
+  };
+
+  if (headChanged) {
+    instPatch.headTeacherName = nextHead;
+    classDocPatch['metadata.headTeacherName'] = nextHead;
+    committedSnapshot.headTeacherName = nextHead;
+  }
+
+  if (daysChanged) {
+    instPatch.timesOpen = nextDaysNum;
+    instPatch.timesOpenUpdatedAt = nowIso;
+    classDocPatch['metadata.timesOpen'] = nextDaysNum;
+    classDocPatch['metadata.timesOpenUpdatedAt'] = nowIso;
+    committedSnapshot.timesOpen = String(nextDaysNum);
+  }
+
+  if (dateChanged) {
+    instPatch.termDate = nextDate;
+    instPatch.termSettingsUpdatedAt = nowIso;
+    classDocPatch['metadata.date'] = nextDate;
+    classDocPatch['metadata.termSettingsUpdatedAt'] = nowIso;
+    committedSnapshot.termDate = nextDate;
+  }
+
+  if (reopenChanged) {
+    instPatch.nextTermBegins = nextReopen;
+    instPatch.termSettingsUpdatedAt = nowIso;
+    classDocPatch['metadata.nextTermBegins'] = nextReopen;
+    classDocPatch['metadata.termSettingsUpdatedAt'] = nowIso;
+    committedSnapshot.nextTermBegins = nextReopen;
+  }
+
+  let invalidReason = null;
+  if (!daysValid) {
+    invalidReason = 'Enter days open (1–365)';
+  } else if (!dateValid) {
+    invalidReason = 'Select a valid vacation date';
+  } else if (!reopenValid) {
+    invalidReason = 'Select a valid reopening date';
+  }
+
+  return {
+    instPatch,
+    classDocPatch,
+    hasChanges: Object.keys(instPatch).length > 0,
+    invalidReason,
+    committedSnapshot,
+  };
+}
+
+/**
  * Merges class metadata with institution/teacher fallbacks for reports and SMS alerts.
  * @param {object} params
  * @returns {object}

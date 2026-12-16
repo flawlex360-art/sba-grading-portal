@@ -4,7 +4,7 @@ import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBa
 import { 
   UserPlus, Users, LogOut, Shield, CheckCircle, AlertCircle, Sparkles, 
   Sun, Moon, Pencil, Check, X, Trash2, Server, CloudUpload, RefreshCw, Eye, EyeOff, FastForward,
-  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar, Save
+  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ConsolidatedView from './ConsolidatedView';
@@ -37,6 +37,7 @@ import {
   groupAndSortClassesByLevel,
   getClassSubjectStatus,
   computeClassSubjectTogglePlan,
+  buildSchoolSettingsDiffPatch,
   resolveHeadTeacherName,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
@@ -78,71 +79,37 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
     }
   };
 
-  const handleSaveSchoolTermDefaults = async ({ headTeacherName, timesOpen, termDate, nextTermBegins }) => {
+  const handleSaveSchoolTermDefaults = async ({ nextValues, prevValues }) => {
     if (!institution?.id) {
-      toast.error("No active institution linked to your session.");
-      return false;
+      return { ok: false, skipped: true };
     }
 
-    const parsedDays = parseInt(sanitizeWholeNumberInput(timesOpen), 10);
-    if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 365) {
-      toast.error("Please enter a valid number of days open (between 1 and 365).");
-      return false;
+    const nowIso = new Date().toISOString();
+    const diff = buildSchoolSettingsDiffPatch({ nextValues, prevValues, nowIso });
+    if (!diff.hasChanges) {
+      return { ok: true, skipped: true, committedSnapshot: diff.committedSnapshot };
     }
-
-    const cleanDate = String(termDate || '').trim();
-    const cleanNextTerm = String(nextTermBegins || '').trim();
-    if (!cleanDate || !cleanNextTerm) {
-      toast.error("Please select both the Vacation Date and Next Term Begins date.");
-      return false;
-    }
-
-    const cleanHeadName = String(headTeacherName ?? '').trim();
-    const prevHeadName = String(institution?.headTeacherName || '').trim();
-    const headNameChanged = cleanHeadName !== prevHeadName;
 
     try {
-      const nowIso = new Date().toISOString();
-      const instPatch = {
-        timesOpen: parsedDays,
-        termDate: cleanDate,
-        nextTermBegins: cleanNextTerm,
-        timesOpenUpdatedAt: nowIso,
-        termSettingsUpdatedAt: nowIso,
-        ...(headNameChanged || cleanHeadName ? { headTeacherName: cleanHeadName } : {}),
-      };
-      await setDoc(doc(db, "institutions", institution.id), instPatch, { merge: true });
+      await setDoc(doc(db, "institutions", institution.id), diff.instPatch, { merge: true });
 
-      // Surgically update ONLY school/term default leaf fields on each Form Master's class doc
+      // Surgically update ONLY changed default leaf fields on each Form Master's class doc
       // without touching grades, rosters, attendance, conduct, remarks, teacher names, or roll numbers
       const classTeacherDocs = teachers.filter(
         (t) => t.uid && t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
       );
-      if (classTeacherDocs.length > 0) {
-        const classDocPatch = {
-          'metadata.timesOpen': parsedDays,
-          'metadata.date': cleanDate,
-          'metadata.nextTermBegins': cleanNextTerm,
-          'metadata.timesOpenUpdatedAt': nowIso,
-          'metadata.termSettingsUpdatedAt': nowIso,
-          ...(headNameChanged || cleanHeadName ? { 'metadata.headTeacherName': cleanHeadName } : {}),
-        };
+      if (classTeacherDocs.length > 0 && Object.keys(diff.classDocPatch).length > 0) {
         await Promise.allSettled(
-          classTeacherDocs.map((t) => updateDoc(doc(db, "schools", t.uid), classDocPatch))
+          classTeacherDocs.map((t) => updateDoc(doc(db, "schools", t.uid), diff.classDocPatch))
         );
       }
 
-      handlePackageSaved(instPatch);
-      toast.success(
-        headNameChanged && cleanHeadName
-          ? `School settings saved (${cleanHeadName}, ${parsedDays} days open). Applied across all teacher portals and report cards.`
-          : `School settings saved (${parsedDays} days open). Applied as default across all teacher portals.`
-      );
-      return true;
+      handlePackageSaved(diff.instPatch);
+      return { ok: true, skipped: false, committedSnapshot: diff.committedSnapshot };
     } catch (err) {
-      console.error("Failed to save school settings:", err);
-      toast.error("Failed to save school settings. Please try again.");
-      return false;
+      console.error("Failed to auto-save school settings:", err);
+      toast.error("Failed to auto-save school settings. Please check your connection.");
+      return { ok: false, skipped: false };
     }
   };
 
@@ -484,39 +451,171 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
 
 function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onOpenSubjectManagement }) {
   const disabledSubjectKeys = getInstitutionDisabledSubjectKeys(institution);
-  const [headTeacherNameInput, setHeadTeacherNameInput] = useState(() => institution?.headTeacherName || '');
-  const [termDaysOpen, setTermDaysOpen] = useState(() =>
-    String(Number(institution?.timesOpen) > 0 ? Math.round(Number(institution.timesOpen)) : DEFAULT_TIMES_OPEN)
-  );
-  const [termCloseDate, setTermCloseDate] = useState(() => institution?.termDate || DEFAULT_TERM_DATE);
-  const [termNextBegins, setTermNextBegins] = useState(() => institution?.nextTermBegins || DEFAULT_NEXT_TERM_BEGINS);
-  const [savingTermDefaults, setSavingTermDefaults] = useState(false);
-  const [termDefaultsSaved, setTermDefaultsSaved] = useState(false);
+  const buildSnapshotFromInstitution = (inst) => {
+    const instDays = Number(inst?.timesOpen);
+    return {
+      headTeacherName: String(inst?.headTeacherName || '').trim(),
+      timesOpen: String(Number.isFinite(instDays) && instDays > 0 ? Math.round(instDays) : DEFAULT_TIMES_OPEN),
+      termDate: inst?.termDate || DEFAULT_TERM_DATE,
+      nextTermBegins: inst?.nextTermBegins || DEFAULT_NEXT_TERM_BEGINS,
+    };
+  };
+
+  const initialSettingsSnapshot = buildSnapshotFromInstitution(institution);
+  const [headTeacherNameInput, setHeadTeacherNameInput] = useState(initialSettingsSnapshot.headTeacherName);
+  const [termDaysOpen, setTermDaysOpen] = useState(initialSettingsSnapshot.timesOpen);
+  const [termCloseDate, setTermCloseDate] = useState(initialSettingsSnapshot.termDate);
+  const [termNextBegins, setTermNextBegins] = useState(initialSettingsSnapshot.nextTermBegins);
+  const [autoSaveStatus, setAutoSaveStatus] = useState('idle'); // 'idle' | 'pending' | 'saving' | 'saved' | 'invalid' | 'error'
+  const [autoSaveMessage, setAutoSaveMessage] = useState('');
+
+  const latestValuesRef = useRef(initialSettingsSnapshot);
+  const savedSnapshotRef = useRef(initialSettingsSnapshot);
+  const initializedInstIdRef = useRef(institution?.id || '');
+  const debounceTimerRef = useRef(null);
+  const saveSeqRef = useRef(0);
+  const inFlightKeyRef = useRef('');
+  const onSaveDefaultsRef = useRef(onSaveTermDefaults);
+  onSaveDefaultsRef.current = onSaveTermDefaults;
 
   useEffect(() => {
-    setHeadTeacherNameInput(institution?.headTeacherName || '');
-    const instDays = Number(institution?.timesOpen);
-    setTermDaysOpen(String(Number.isFinite(instDays) && instDays > 0 ? Math.round(instDays) : DEFAULT_TIMES_OPEN));
-    setTermCloseDate(institution?.termDate || DEFAULT_TERM_DATE);
-    setTermNextBegins(institution?.nextTermBegins || DEFAULT_NEXT_TERM_BEGINS);
+    const nextInstId = institution?.id || '';
+    const hydrated = buildSnapshotFromInstitution(institution);
+    if (nextInstId !== initializedInstIdRef.current) {
+      initializedInstIdRef.current = nextInstId;
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      setHeadTeacherNameInput(hydrated.headTeacherName);
+      setTermDaysOpen(hydrated.timesOpen);
+      setTermCloseDate(hydrated.termDate);
+      setTermNextBegins(hydrated.nextTermBegins);
+      latestValuesRef.current = hydrated;
+      savedSnapshotRef.current = hydrated;
+      inFlightKeyRef.current = '';
+      setAutoSaveStatus('idle');
+      setAutoSaveMessage('');
+    }
   }, [institution?.id, institution?.headTeacherName, institution?.timesOpen, institution?.termDate, institution?.nextTermBegins]);
 
-  const handleTermDefaultsSubmit = async (e) => {
-    e.preventDefault();
-    if (!onSaveTermDefaults) return;
-    setSavingTermDefaults(true);
-    const ok = await onSaveTermDefaults({
-      headTeacherName: headTeacherNameInput,
-      timesOpen: termDaysOpen,
-      termDate: termCloseDate,
-      nextTermBegins: termNextBegins,
+  const executeSettingsAutoSave = async (overrideValues = null) => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const candidate = overrideValues || latestValuesRef.current;
+    const prev = savedSnapshotRef.current;
+    const preview = buildSchoolSettingsDiffPatch({ nextValues: candidate, prevValues: prev });
+
+    if (!preview.hasChanges) {
+      if (preview.invalidReason) {
+        setAutoSaveStatus('invalid');
+        setAutoSaveMessage(preview.invalidReason);
+      } else {
+        setAutoSaveStatus((curr) => (curr === 'pending' || curr === 'invalid' ? 'idle' : curr));
+        setAutoSaveMessage('');
+      }
+      return;
+    }
+
+    const patchSignature = JSON.stringify(preview.instPatch);
+    if (inFlightKeyRef.current === patchSignature) return;
+    inFlightKeyRef.current = patchSignature;
+
+    const seq = ++saveSeqRef.current;
+    setAutoSaveStatus('saving');
+    setAutoSaveMessage('');
+
+    const result = await onSaveDefaultsRef.current?.({
+      nextValues: candidate,
+      prevValues: prev,
     });
-    setSavingTermDefaults(false);
-    if (ok) {
-      setTermDefaultsSaved(true);
-      setTimeout(() => setTermDefaultsSaved(false), 2000);
+
+    if (inFlightKeyRef.current === patchSignature) {
+      inFlightKeyRef.current = '';
+    }
+
+    if (result?.ok) {
+      savedSnapshotRef.current = result.committedSnapshot || preview.committedSnapshot;
+      if (seq === saveSeqRef.current) {
+        const latestCheck = buildSchoolSettingsDiffPatch({
+          nextValues: latestValuesRef.current,
+          prevValues: savedSnapshotRef.current,
+        });
+        if (latestCheck.hasChanges) {
+          scheduleSettingsAutoSave(latestValuesRef.current, 450);
+        } else if (latestCheck.invalidReason) {
+          setAutoSaveStatus('invalid');
+          setAutoSaveMessage(latestCheck.invalidReason);
+        } else {
+          setAutoSaveStatus('saved');
+          setAutoSaveMessage('');
+        }
+      }
+    } else if (seq === saveSeqRef.current) {
+      setAutoSaveStatus('error');
+      setAutoSaveMessage('Auto-save failed');
     }
   };
+
+  const scheduleSettingsAutoSave = (nextValues, delayMs = 650) => {
+    latestValuesRef.current = nextValues;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    const preview = buildSchoolSettingsDiffPatch({
+      nextValues,
+      prevValues: savedSnapshotRef.current,
+    });
+    if (!preview.hasChanges) {
+      if (preview.invalidReason) {
+        setAutoSaveStatus('invalid');
+        setAutoSaveMessage(preview.invalidReason);
+      } else {
+        setAutoSaveStatus('idle');
+        setAutoSaveMessage('');
+      }
+      return;
+    }
+    setAutoSaveStatus('pending');
+    setAutoSaveMessage('');
+    debounceTimerRef.current = setTimeout(() => {
+      executeSettingsAutoSave(latestValuesRef.current);
+    }, delayMs);
+  };
+
+  const updateSettingsField = (field, value, immediate = false) => {
+    const nextValues = {
+      ...latestValuesRef.current,
+      [field]: value,
+    };
+    if (field === 'headTeacherName') setHeadTeacherNameInput(value);
+    if (field === 'timesOpen') setTermDaysOpen(value);
+    if (field === 'termDate') setTermCloseDate(value);
+    if (field === 'nextTermBegins') setTermNextBegins(value);
+    scheduleSettingsAutoSave(nextValues, immediate ? 250 : 650);
+  };
+
+  // Flush any pending unsaved settings cleanly if the head switches tabs before the debounce fires
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+        const preview = buildSchoolSettingsDiffPatch({
+          nextValues: latestValuesRef.current,
+          prevValues: savedSnapshotRef.current,
+        });
+        if (preview.hasChanges) {
+          onSaveDefaultsRef.current?.({
+            nextValues: latestValuesRef.current,
+            prevValues: savedSnapshotRef.current,
+          });
+        }
+      }
+    };
+  }, []);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -965,7 +1064,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 
   return (
     <>
-      {/* School-Wide Headteacher Name, Term Dates & Days Open Defaults */}
+      {/* School-Wide Headteacher Name, Term Dates & Days Open Defaults (Auto-saves) */}
       {institution?.id && (
         <div className="glass-card p-5 mb-6 border border-zinc-200 dark:border-zinc-800/80">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800/80 pb-3 mb-4">
@@ -976,96 +1075,111 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                   School Settings &amp; Term Dates (Default for All Classes)
                 </h3>
                 <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Updates headteacher&apos;s name, default days open, vacation date, and reopening date across all teacher portals and report cards without resetting marks, rosters, or remarks. Class teachers can still change days open and dates for their own class later.
+                  Changes auto-save and update across all teacher portals and report cards without resetting marks, rosters, or remarks. Class teachers can still change days open and dates for their own class later.
                 </p>
               </div>
             </div>
+
+            {/* Live Auto-Save Status Indicator */}
+            <div className="flex items-center gap-2 shrink-0 text-[11px] font-semibold">
+              {autoSaveStatus === 'saving' && (
+                <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
+                  <span className="w-3 h-3 border-2 border-blue-500/30 border-t-blue-600 rounded-full animate-spin" />
+                  Saving...
+                </span>
+              )}
+              {autoSaveStatus === 'pending' && (
+                <span className="inline-flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
+                  Auto-saving...
+                </span>
+              )}
+              {autoSaveStatus === 'saved' && (
+                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                  <Check className="w-3.5 h-3.5" />
+                  Saved
+                </span>
+              )}
+              {autoSaveStatus === 'invalid' && (
+                <span className="text-amber-600 dark:text-amber-400">
+                  {autoSaveMessage || 'Check input'}
+                </span>
+              )}
+              {autoSaveStatus === 'error' && (
+                <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
+                  <span>Save failed</span>
+                  <button
+                    type="button"
+                    onClick={() => executeSettingsAutoSave(latestValuesRef.current)}
+                    className="underline hover:text-rose-700 dark:hover:text-rose-300"
+                  >
+                    Retry
+                  </button>
+                </span>
+              )}
+              {autoSaveStatus === 'idle' && (
+                <span className="text-zinc-400 dark:text-zinc-500 font-medium">
+                  Auto-save on
+                </span>
+              )}
+            </div>
           </div>
 
-          <form onSubmit={handleTermDefaultsSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                  HEADTEACHER&apos;S NAME
-                </label>
-                <input
-                  type="text"
-                  value={headTeacherNameInput}
-                  onChange={(e) => setHeadTeacherNameInput(e.target.value)}
-                  placeholder="Enter headteacher's full name"
-                  disabled={savingTermDefaults}
-                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                  TOTAL SCHOOL DAYS OPEN
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={termDaysOpen}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setTermDaysOpen(sanitizeWholeNumberInput(e.target.value))}
-                  placeholder={String(DEFAULT_TIMES_OPEN)}
-                  required
-                  disabled={savingTermDefaults}
-                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                  VACATION DATE
-                </label>
-                <input
-                  type="date"
-                  value={termCloseDate}
-                  onChange={(e) => setTermCloseDate(e.target.value)}
-                  required
-                  disabled={savingTermDefaults}
-                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                  NEXT TERM BEGINS
-                </label>
-                <input
-                  type="date"
-                  value={termNextBegins}
-                  onChange={(e) => setTermNextBegins(e.target.value)}
-                  required
-                  disabled={savingTermDefaults}
-                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
-                />
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                HEADTEACHER&apos;S NAME
+              </label>
+              <input
+                type="text"
+                value={headTeacherNameInput}
+                onChange={(e) => updateSettingsField('headTeacherName', e.target.value)}
+                onBlur={() => executeSettingsAutoSave(latestValuesRef.current)}
+                placeholder="Enter headteacher's full name"
+                className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
+              />
             </div>
-
-            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800/80 flex justify-end">
-              <button
-                type="submit"
-                disabled={savingTermDefaults || termDefaultsSaved}
-                className={`text-white rounded-lg px-5 py-2 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm ${
-                  termDefaultsSaved
-                    ? 'bg-emerald-500 hover:bg-emerald-600'
-                    : 'bg-blue-600 hover:bg-blue-700'
-                } disabled:opacity-50`}
-              >
-                {termDefaultsSaved ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    Saved!
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    {savingTermDefaults ? 'Saving...' : 'Save Settings'}
-                  </>
-                )}
-              </button>
+            <div>
+              <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                TOTAL SCHOOL DAYS OPEN
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={termDaysOpen}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => updateSettingsField('timesOpen', sanitizeWholeNumberInput(e.target.value))}
+                onBlur={() => executeSettingsAutoSave(latestValuesRef.current)}
+                placeholder={String(DEFAULT_TIMES_OPEN)}
+                className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
+              />
             </div>
-          </form>
+            <div>
+              <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                VACATION DATE
+              </label>
+              <input
+                type="date"
+                value={termCloseDate}
+                onChange={(e) => updateSettingsField('termDate', e.target.value, true)}
+                onBlur={() => executeSettingsAutoSave(latestValuesRef.current)}
+                className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                NEXT TERM BEGINS
+              </label>
+              <input
+                type="date"
+                value={termNextBegins}
+                onChange={(e) => updateSettingsField('nextTermBegins', e.target.value, true)}
+                onBlur={() => executeSettingsAutoSave(latestValuesRef.current)}
+                className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
+              />
+            </div>
+          </div>
         </div>
       )}
 
