@@ -24,8 +24,14 @@ export const SBA_SMS_TEMPLATES = [
   {
     id: 'term_report',
     label: 'End-of-Term Report Alert',
-    level: 'SBA',
+    level: 'PRIMARY',
     body: "Dear {parent_name}, {student_name} {term} ({class}): Score {total_score}, Avg {average}%, Pos {position}. Report: {report_link} - {school_name}",
+  },
+  {
+    id: 'jhs_term_report',
+    label: 'End-of-Term Report Alert',
+    level: 'JHS',
+    body: "Dear {parent_name}, {student_name} {term} ({class}): Score {total_score}, Avg {average}%, Agg {aggregate}, Pos {position}. Report: {report_link} - {school_name}",
   },
   {
     id: 'kg_term_report',
@@ -205,6 +211,11 @@ export function interpolateSmsTemplate(template, context = {}) {
   const studentDisplay = formatSmsName(context.studentName) || 'your ward';
   const cleanScore = (val) =>
     val !== undefined && val !== null && val !== '' ? String(val) : '-';
+  // Keep SMS strictly GSM-7 safe (replace Unicode em/en dashes with ASCII '-')
+  const cleanAggregate = (val) => {
+    const str = String(val ?? '').trim();
+    return !str || str === '—' || str === '–' ? '-' : str;
+  };
 
   const replacements = {
     '{parent_name}': parentDisplay,
@@ -213,6 +224,7 @@ export function interpolateSmsTemplate(template, context = {}) {
     '{term}': context.term || 'Term 1',
     '{total_score}': cleanScore(context.totalScore),
     '{average}': cleanScore(context.average),
+    '{aggregate}': cleanAggregate(context.aggregate),
     '{position}': context.position || '-',
     '{maths_score}': cleanScore(context.mathsScore),
     '{science_score}': cleanScore(context.scienceScore),
@@ -391,6 +403,7 @@ export async function dispatchParentSmsBatch({
       term: viewingTerm || metadata?.term || 'Term 1',
       totalScore: rec.overallTotal,
       average: rec.averageScore,
+      aggregate: rec.aggregateSms ?? rec.aggregateFormatted ?? rec.aggregate,
       position: rec.overallRank,
       mathsScore: rec.mathsScore,
       scienceScore: rec.scienceScore,

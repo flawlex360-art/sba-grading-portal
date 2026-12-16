@@ -81,7 +81,7 @@
 /* Print Layout Optimization */
 @media print {
   @page {
-    margin: 6mm 8mm;
+    margin: 20mm 8mm 8mm 8mm;
   }
 
   html {

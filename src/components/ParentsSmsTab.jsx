@@ -47,12 +47,29 @@ import {
   normalizeDateOfBirth,
 } from '../utils/rosterHelpers';
 import { SCHOOL_LEVELS, resolveSchoolLevel } from '../constants/curriculum';
+import { computeJhsBeceAggregate } from '../utils/calculations';
 
 const QUICK_TOKEN_CHIPS = [
   '{parent_name}',
   '{student_name}',
   '{total_score}',
   '{average}',
+  '{position}',
+  '{report_link}',
+  '{maths_score}',
+  '{science_score}',
+  '{attendance}',
+  '{remark}',
+  '{reopening_date}',
+  '{school_name}',
+];
+
+const JHS_QUICK_TOKEN_CHIPS = [
+  '{parent_name}',
+  '{student_name}',
+  '{total_score}',
+  '{average}',
+  '{aggregate}',
   '{position}',
   '{report_link}',
   '{maths_score}',
@@ -158,40 +175,59 @@ export default function ParentsSmsTab({
   const [pasteFillMode, setPasteFillMode] = useState('missing'); // 'missing' | 'all'
 
   // --- SMS Composer & Gateway State ---
+  const resolvedLevel = resolveSchoolLevel(metadata?.classLevel, metadata?.level);
   const isKgMode =
-    resolveSchoolLevel(metadata?.classLevel, metadata?.level) === SCHOOL_LEVELS.KG ||
+    resolvedLevel === SCHOOL_LEVELS.KG ||
     (computedResults || []).some((r) => Boolean(r?.isKgResult));
+  const isJhsMode = !isKgMode && resolvedLevel === SCHOOL_LEVELS.JHS;
+  const smsLevelMode = isKgMode ? 'KG' : isJhsMode ? 'JHS' : 'PRIMARY';
 
   const visibleTemplates = useMemo(
     () =>
-      SBA_SMS_TEMPLATES.filter((t) =>
-        isKgMode ? t.level !== 'SBA' : t.level !== 'KG'
-      ),
-    [isKgMode]
+      SBA_SMS_TEMPLATES.filter((t) => {
+        if (!t.level) return true;
+        if (isKgMode) return t.level === 'KG';
+        if (isJhsMode) return t.level === 'SBA' || t.level === 'JHS';
+        return t.level === 'SBA' || t.level === 'PRIMARY';
+      }),
+    [isKgMode, isJhsMode]
   );
 
-  const visibleTokenChips = isKgMode ? KG_QUICK_TOKEN_CHIPS : QUICK_TOKEN_CHIPS;
+  const visibleTokenChips = isKgMode
+    ? KG_QUICK_TOKEN_CHIPS
+    : isJhsMode
+    ? JHS_QUICK_TOKEN_CHIPS
+    : QUICK_TOKEN_CHIPS;
 
-  const initialDefaultTemplate =
-    SBA_SMS_TEMPLATES.find((t) => t.id === (isKgMode ? 'kg_term_report' : 'term_report')) ||
-    SBA_SMS_TEMPLATES[0];
+  const getDefaultTemplateForMode = (mode) => {
+    const targetId =
+      mode === 'KG'
+        ? 'kg_term_report'
+        : mode === 'JHS'
+        ? 'jhs_term_report'
+        : 'term_report';
+    return (
+      SBA_SMS_TEMPLATES.find((t) => t.id === targetId) ||
+      SBA_SMS_TEMPLATES[0]
+    );
+  };
+
+  const initialDefaultTemplate = getDefaultTemplateForMode(smsLevelMode);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState(initialDefaultTemplate.id);
   const [messageBody, setMessageBody] = useState(initialDefaultTemplate.body);
-  const prevIsKgModeRef = useRef(isKgMode);
+  const prevSmsLevelModeRef = useRef(smsLevelMode);
 
   useEffect(() => {
-    if (prevIsKgModeRef.current !== isKgMode) {
-      prevIsKgModeRef.current = isKgMode;
-      const nextDefault =
-        SBA_SMS_TEMPLATES.find((t) => t.id === (isKgMode ? 'kg_term_report' : 'term_report')) ||
-        SBA_SMS_TEMPLATES[0];
+    if (prevSmsLevelModeRef.current !== smsLevelMode) {
+      prevSmsLevelModeRef.current = smsLevelMode;
+      const nextDefault = getDefaultTemplateForMode(smsLevelMode);
       if (nextDefault) {
         setSelectedTemplateId(nextDefault.id);
         setMessageBody(nextDefault.body);
       }
     }
-  }, [isKgMode]);
+  }, [smsLevelMode]);
   const [recipientMode, setRecipientMode] = useState('all'); // 'all' | 'selected'
   const [selectedSns, setSelectedSns] = useState(() =>
     students.filter((s) => isValidGhanaPhone(s.parentPhone)).map((s) => s.sn)
@@ -452,6 +488,9 @@ export default function ParentsSmsTab({
   const enrichedLearners = useMemo(() => {
     const resultBySn = new Map((computedResults || []).map((r) => [r.sn, r]));
     const fallbackSubjectCount = Math.max(1, teacherSubjects?.length || 1);
+    const activeSubjectNames = (teacherSubjects || [])
+      .map((sub) => String(sub?.name || '').trim())
+      .filter(Boolean);
 
     return [...(students || [])]
       .sort((a, b) => (Number(a.sn) || 0) - (Number(b.sn) || 0))
@@ -469,6 +508,22 @@ export default function ParentsSmsTab({
         const subjectCount = Math.max(1, Object.keys(subjectsObj).length || fallbackSubjectCount);
         const overallTotal = res && !isKgRes ? Number(res.overallTotal || 0) : 0;
         const averageScore = res && !isKgRes ? Math.round((overallTotal / subjectCount) * 10) / 10 : 0;
+
+        let aggregate = null;
+        let aggregateFormatted = '';
+        let aggregateSms = '-';
+        if (isJhsMode && !isKgRes) {
+          const computedAgg =
+            res?.aggregateFormatted && res.aggregateFormatted !== '—'
+              ? { aggregate: res.aggregate ?? null, formatted: String(res.aggregateFormatted) }
+              : computeJhsBeceAggregate(subjectsObj, activeSubjectNames);
+          aggregate = computedAgg.aggregate ?? null;
+          aggregateFormatted = computedAgg.formatted || '—';
+          aggregateSms =
+            computedAgg.formatted && computedAgg.formatted !== '—'
+              ? String(computedAgg.formatted)
+              : '-';
+        }
 
         return {
           ...s,
@@ -488,6 +543,9 @@ export default function ParentsSmsTab({
             : undefined,
           overallTotal: res && !isKgRes ? overallTotal : undefined,
           averageScore: res && !isKgRes ? averageScore : undefined,
+          aggregate,
+          aggregateFormatted,
+          aggregateSms,
           overallRank: isKgRes ? '—' : res?.overallRank || '-',
           classSize: computedResults?.length || students?.length || 0,
           subjects: subjectsObj,
@@ -496,7 +554,7 @@ export default function ParentsSmsTab({
           englishScore: findSubjectScore(subjectsObj, ['english']),
         };
       });
-  }, [students, draftContacts, computedResults, teacherSubjects, isKgMode]);
+  }, [students, draftContacts, computedResults, teacherSubjects, isKgMode, isJhsMode]);
 
   const onboardStats = useMemo(() => {
     const total = enrichedLearners.length;
@@ -759,6 +817,7 @@ export default function ParentsSmsTab({
       term: viewingTerm || metadata?.term || 'Term 1',
       totalScore: previewStudent.overallTotal,
       average: previewStudent.averageScore,
+      aggregate: previewStudent.aggregateSms,
       position: previewStudent.overallRank,
       mathsScore: previewStudent.mathsScore,
       scienceScore: previewStudent.scienceScore,
@@ -1879,7 +1938,11 @@ export default function ParentsSmsTab({
                               {r.isKgResult
                                 ? ` · ${r.readinessStatus || 'Pending Observation'}`
                                 : r.averageScore !== undefined
-                                ? ` · Avg ${r.averageScore}% (${r.overallRank})`
+                                ? ` · Avg ${r.averageScore}%${
+                                    isJhsMode && r.aggregateFormatted && r.aggregateFormatted !== '—'
+                                      ? ` · Agg ${r.aggregateFormatted}`
+                                      : ''
+                                  } (${r.overallRank})`
                                 : ''}
                             </div>
                           </div>

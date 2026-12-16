@@ -503,7 +503,7 @@ function drawPage2Continuation(pdf, {
   advisoryInfo,
   totalPages,
 }) {
-  let y = 10;
+  let y = 20;
 
   // Continuation header
   pdf.setTextColor(0, 0, 0);
@@ -769,11 +769,11 @@ function renderSbaStudentPages(pdf, {
   const promotionDisplay = formatPromotionRowDisplay(resolvedPromotedTo, false);
   const hasPromotionRow = Boolean(promotionDisplay.value);
 
-  // 1. Header
+  // 1. Header (pushed down ~4 lines from top edge for clean vertical balance)
   let y = drawHeaderBlock(pdf, {
     marginX,
     usableW,
-    startY: 8,
+    startY: 22,
     titleText: "Learner's Terminal Report Card",
     metadata,
     coaPng,
@@ -1044,11 +1044,11 @@ function renderKgStudentPages(pdf, {
       : '';
   const promotionDisplay = formatPromotionRowDisplay(resolvedPromotedTo, true);
 
-  // 1. Header
+  // 1. Header (pushed down ~4 lines from top edge for clean vertical balance)
   let y = drawHeaderBlock(pdf, {
     marginX,
     usableW,
-    startY: 8,
+    startY: 22,
     titleText: 'Kindergarten Developmental Report Card',
     metadata,
     coaPng,
