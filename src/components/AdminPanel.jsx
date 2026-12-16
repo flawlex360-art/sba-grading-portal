@@ -4,7 +4,7 @@ import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBa
 import { 
   UserPlus, Users, LogOut, Shield, CheckCircle, AlertCircle, Sparkles, 
   Sun, Moon, Pencil, Check, X, Trash2, Server, CloudUpload, RefreshCw, Eye, EyeOff, FastForward,
-  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar
+  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar, Save
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ConsolidatedView from './ConsolidatedView';
@@ -58,11 +58,6 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
   const [editingHeadTeacher, setEditingHeadTeacher] = useState(false);
   const [headTeacherInput, setHeadTeacherInput] = useState(propInstitution?.headTeacherName || '');
   const [savingHeadTeacher, setSavingHeadTeacher] = useState(false);
-  const [editingDaysOpen, setEditingDaysOpen] = useState(false);
-  const [daysOpenInput, setDaysOpenInput] = useState(
-    String(Number(propInstitution?.timesOpen) > 0 ? Math.round(Number(propInstitution.timesOpen)) : DEFAULT_TIMES_OPEN)
-  );
-  const [savingDaysOpen, setSavingDaysOpen] = useState(false);
 
   const handlePackageSaved = (updated) => {
     const next = institution ? { ...institution, ...updated } : updated;
@@ -86,37 +81,38 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
     }
   }, [institution?.headTeacherName, editingHeadTeacher]);
 
-  useEffect(() => {
-    if (!editingDaysOpen) {
-      const currentDays = Number(institution?.timesOpen);
-      setDaysOpenInput(String(Number.isFinite(currentDays) && currentDays > 0 ? Math.round(currentDays) : DEFAULT_TIMES_OPEN));
-    }
-  }, [institution?.timesOpen, editingDaysOpen]);
-
-  const handleSaveSchoolDaysOpen = async (e) => {
-    if (e?.preventDefault) e.preventDefault();
+  const handleSaveSchoolTermDefaults = async ({ timesOpen, termDate, nextTermBegins }) => {
     if (!institution?.id) {
       toast.error("No active institution linked to your session.");
-      return;
+      return false;
     }
 
-    const parsedDays = parseInt(sanitizeWholeNumberInput(daysOpenInput), 10);
+    const parsedDays = parseInt(sanitizeWholeNumberInput(timesOpen), 10);
     if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 365) {
       toast.error("Please enter a valid number of days open (between 1 and 365).");
-      return;
+      return false;
     }
 
-    setSavingDaysOpen(true);
+    const cleanDate = String(termDate || '').trim();
+    const cleanNextTerm = String(nextTermBegins || '').trim();
+    if (!cleanDate || !cleanNextTerm) {
+      toast.error("Please select both the Closing Date and Next Term Begins date.");
+      return false;
+    }
+
     try {
       const nowIso = new Date().toISOString();
-      await setDoc(
-        doc(db, "institutions", institution.id),
-        { timesOpen: parsedDays, timesOpenUpdatedAt: nowIso },
-        { merge: true }
-      );
+      const instPatch = {
+        timesOpen: parsedDays,
+        termDate: cleanDate,
+        nextTermBegins: cleanNextTerm,
+        timesOpenUpdatedAt: nowIso,
+        termSettingsUpdatedAt: nowIso,
+      };
+      await setDoc(doc(db, "institutions", institution.id), instPatch, { merge: true });
 
-      // Surgically update ONLY metadata.timesOpen on each Form Master's class doc
-      // without touching grades, rosters, attendance, remarks, teacher names, or dates
+      // Surgically update ONLY term default leaf fields on each Form Master's class doc
+      // without touching grades, rosters, attendance, conduct, remarks, teacher names, or roll numbers
       const classTeacherDocs = teachers.filter(
         (t) => t.uid && t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
       );
@@ -125,22 +121,24 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           classTeacherDocs.map((t) =>
             updateDoc(doc(db, "schools", t.uid), {
               'metadata.timesOpen': parsedDays,
+              'metadata.date': cleanDate,
+              'metadata.nextTermBegins': cleanNextTerm,
               'metadata.timesOpenUpdatedAt': nowIso,
+              'metadata.termSettingsUpdatedAt': nowIso,
             })
           )
         );
       }
 
-      handlePackageSaved({ timesOpen: parsedDays, timesOpenUpdatedAt: nowIso });
-      setEditingDaysOpen(false);
+      handlePackageSaved(instPatch);
       toast.success(
-        `Total School Days Open updated to ${parsedDays} across all teacher portals and report cards.`
+        `School term settings saved (${parsedDays} days open). Applied as default across all teacher portals.`
       );
+      return true;
     } catch (err) {
-      console.error("Failed to save school days open:", err);
-      toast.error("Failed to update Total School Days Open. Please try again.");
-    } finally {
-      setSavingDaysOpen(false);
+      console.error("Failed to save school term settings:", err);
+      toast.error("Failed to save school term settings. Please try again.");
+      return false;
     }
   };
 
@@ -331,7 +329,6 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
                   <button
                     type="button"
                     onClick={() => {
-                      setEditingDaysOpen(false);
                       setHeadTeacherInput(institution?.headTeacherName || '');
                       setEditingHeadTeacher(true);
                     }}
@@ -347,75 +344,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
                     <Pencil className="w-3 h-3 shrink-0 opacity-80" />
                   </button>
                 )}
-                {institution?.id && !editingDaysOpen && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingHeadTeacher(false);
-                      const currentDays = Number(institution?.timesOpen);
-                      setDaysOpenInput(String(Number.isFinite(currentDays) && currentDays > 0 ? Math.round(currentDays) : DEFAULT_TIMES_OPEN));
-                      setEditingDaysOpen(true);
-                    }}
-                    title="Set Total School Days Open for all teacher portals and report cards (does not reset any teacher's grades, roster, attendance, or remarks)"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-blue-500/60 hover:text-blue-700 dark:hover:text-blue-300 transition-all"
-                  >
-                    <Calendar className="w-3 h-3 shrink-0 opacity-80" />
-                    <span className="text-[10px] uppercase tracking-wider opacity-75">Days Open:</span>
-                    <span>{Number(institution?.timesOpen) > 0 ? Math.round(Number(institution.timesOpen)) : DEFAULT_TIMES_OPEN}</span>
-                    <Pencil className="w-3 h-3 shrink-0 opacity-80" />
-                  </button>
-                )}
               </div>
-              {institution?.id && editingDaysOpen && (
-                <form
-                  onSubmit={handleSaveSchoolDaysOpen}
-                  className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-1.5"
-                >
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Total School Days Open:
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    value={daysOpenInput}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => setDaysOpenInput(sanitizeWholeNumberInput(e.target.value))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        const currentDays = Number(institution?.timesOpen);
-                        setDaysOpenInput(String(Number.isFinite(currentDays) && currentDays > 0 ? Math.round(currentDays) : DEFAULT_TIMES_OPEN));
-                        setEditingDaysOpen(false);
-                      }
-                    }}
-                    placeholder={String(DEFAULT_TIMES_OPEN)}
-                    disabled={savingDaysOpen}
-                    autoFocus
-                    className="select-text bg-white dark:bg-zinc-900 border border-blue-500/70 dark:border-blue-500/60 rounded-lg px-2.5 py-1 text-xs font-semibold font-mono text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 w-24"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingDaysOpen}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    {savingDaysOpen ? 'Saving...' : 'Apply to All Classes'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingDaysOpen}
-                    onClick={() => {
-                      const currentDays = Number(institution?.timesOpen);
-                      setDaysOpenInput(String(Number.isFinite(currentDays) && currentDays > 0 ? Math.round(currentDays) : DEFAULT_TIMES_OPEN));
-                      setEditingDaysOpen(false);
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50"
-                    title="Cancel"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </form>
-              )}
               {institution?.id && editingHeadTeacher && (
                 <form
                   onSubmit={handleSaveHeadteacherName}
@@ -519,6 +448,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               fetchTeachersList={fetchTeachersList}
               fetching={teachersLoading}
               institution={institution}
+              onSaveTermDefaults={handleSaveSchoolTermDefaults}
               onOpenSubjectManagement={(teacher) => {
                 setEditingSubjectTeacherId(teacher.uid);
                 setAdminTab('subjects');
@@ -600,7 +530,37 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
 }
 
 
-function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onOpenSubjectManagement }) {
+function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onOpenSubjectManagement }) {
+  const [termDaysOpen, setTermDaysOpen] = useState(() =>
+    String(Number(institution?.timesOpen) > 0 ? Math.round(Number(institution.timesOpen)) : DEFAULT_TIMES_OPEN)
+  );
+  const [termCloseDate, setTermCloseDate] = useState(() => institution?.termDate || DEFAULT_TERM_DATE);
+  const [termNextBegins, setTermNextBegins] = useState(() => institution?.nextTermBegins || DEFAULT_NEXT_TERM_BEGINS);
+  const [savingTermDefaults, setSavingTermDefaults] = useState(false);
+  const [termDefaultsSaved, setTermDefaultsSaved] = useState(false);
+
+  useEffect(() => {
+    const instDays = Number(institution?.timesOpen);
+    setTermDaysOpen(String(Number.isFinite(instDays) && instDays > 0 ? Math.round(instDays) : DEFAULT_TIMES_OPEN));
+    setTermCloseDate(institution?.termDate || DEFAULT_TERM_DATE);
+    setTermNextBegins(institution?.nextTermBegins || DEFAULT_NEXT_TERM_BEGINS);
+  }, [institution?.id, institution?.timesOpen, institution?.termDate, institution?.nextTermBegins]);
+
+  const handleTermDefaultsSubmit = async (e) => {
+    e.preventDefault();
+    if (!onSaveTermDefaults) return;
+    setSavingTermDefaults(true);
+    const ok = await onSaveTermDefaults({
+      timesOpen: termDaysOpen,
+      termDate: termCloseDate,
+      nextTermBegins: termNextBegins,
+    });
+    setSavingTermDefaults(false);
+    if (ok) {
+      setTermDefaultsSaved(true);
+      setTimeout(() => setTermDefaultsSaved(false), 2000);
+    }
+  };
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -657,8 +617,8 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         academicYear: acadYr,
         teacherName: tName,
         headTeacherName: headTchName || resolveHeadTeacherName(institution, null),
-        date: DEFAULT_TERM_DATE,
-        nextTermBegins: DEFAULT_NEXT_TERM_BEGINS,
+        date: institution?.termDate || DEFAULT_TERM_DATE,
+        nextTermBegins: institution?.nextTermBegins || DEFAULT_NEXT_TERM_BEGINS,
         timesOpen: Number(institution?.timesOpen) > 0 ? Math.round(Number(institution.timesOpen)) : DEFAULT_TIMES_OPEN
       },
       students: [],
@@ -1021,7 +981,96 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 
   return (
     <>
+      {/* School-Wide Term Dates & Days Open Defaults */}
+      {institution?.id && (
+        <div className="glass-card p-5 mb-6 border border-zinc-200 dark:border-zinc-800/80">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800/80 pb-3 mb-4">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  School Term Dates &amp; Days Open (Default for All Classes)
+                </h3>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Updates default days open and term dates across all teacher portals without resetting marks, rosters, or remarks. Class teachers can still change these for their own class later.
+                </p>
+              </div>
+            </div>
+          </div>
 
+          <form onSubmit={handleTermDefaultsSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                  TOTAL SCHOOL DAYS OPEN
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={termDaysOpen}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setTermDaysOpen(sanitizeWholeNumberInput(e.target.value))}
+                  placeholder={String(DEFAULT_TIMES_OPEN)}
+                  required
+                  disabled={savingTermDefaults}
+                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                  DATE
+                </label>
+                <input
+                  type="date"
+                  value={termCloseDate}
+                  onChange={(e) => setTermCloseDate(e.target.value)}
+                  required
+                  disabled={savingTermDefaults}
+                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                  NEXT TERM BEGINS
+                </label>
+                <input
+                  type="date"
+                  value={termNextBegins}
+                  onChange={(e) => setTermNextBegins(e.target.value)}
+                  required
+                  disabled={savingTermDefaults}
+                  className="select-text w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800/80 flex justify-end">
+              <button
+                type="submit"
+                disabled={savingTermDefaults || termDefaultsSaved}
+                className={`text-white rounded-lg px-5 py-2 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm ${
+                  termDefaultsSaved
+                    ? 'bg-emerald-500 hover:bg-emerald-600'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                } disabled:opacity-50`}
+              >
+                {termDefaultsSaved ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    Saved!
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    {savingTermDefaults ? 'Saving...' : 'Save Settings'}
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         

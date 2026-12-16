@@ -57,8 +57,8 @@ export function resolveEffectiveTimesOpen(rawMetadata = {}, institution = null) 
   const hasMetaOpen = Number.isFinite(metaOpenNum) && metaOpenNum > 0;
 
   if (hasInstOpen) {
-    const instUpdated = String(inst?.timesOpenUpdatedAt || '').trim();
-    const metaUpdated = String(meta.timesOpenUpdatedAt || '').trim();
+    const instUpdated = String(inst?.timesOpenUpdatedAt || inst?.termSettingsUpdatedAt || '').trim();
+    const metaUpdated = String(meta.timesOpenUpdatedAt || meta.termSettingsUpdatedAt || '').trim();
     if (hasMetaOpen && metaUpdated && (!instUpdated || metaUpdated > instUpdated)) {
       return Math.round(metaOpenNum);
     }
@@ -116,34 +116,60 @@ export function formatReportAttendanceValue(rawAttendance) {
 }
 
 /**
- * Applies default term dates (`2026-12-17`, next term `2027-01-04`) and default
- * `timesOpen` (`60`, or the Headteacher's school-wide setting when configured)
- * ONLY without clobbering teacher-saved settings.
+ * Applies school-wide term defaults set by the Headteacher (`timesOpen`, `termDate`,
+ * `nextTermBegins`) or system defaults (`60`, `2026-12-17`, `2027-01-04`), while
+ * honoring any later class-specific override saved by the Class Teacher.
+ *
  * @param {object|null|undefined} rawMetadata
  * @param {object|null|undefined} [institution=null]
  * @returns {object}
  */
 export function applyDefaultTermSettings(rawMetadata = {}, institution = null) {
   const meta = rawMetadata && typeof rawMetadata === 'object' ? rawMetadata : {};
+  const inst = institution && typeof institution === 'object' ? institution : null;
+
   const rawDate = String(meta.date || '').trim();
   const rawNext = String(meta.nextTermBegins || '').trim();
-  const resolvedTimesOpen = resolveEffectiveTimesOpen(meta, institution);
+  const instDate = String(inst?.termDate || '').trim();
+  const instNext = String(inst?.nextTermBegins || '').trim();
+  const instOpenNum = Number(inst?.timesOpen);
+  const hasInstTermDefaults = Boolean(
+    instDate || instNext || (Number.isFinite(instOpenNum) && instOpenNum > 0)
+  );
+
+  const instUpdatedAt = String(inst?.termSettingsUpdatedAt || inst?.timesOpenUpdatedAt || '').trim();
+  const metaUpdatedAt = String(meta.termSettingsUpdatedAt || meta.timesOpenUpdatedAt || '').trim();
+  const teacherOverrodeAfterHead = Boolean(
+    metaUpdatedAt && (!instUpdatedAt || metaUpdatedAt > instUpdatedAt)
+  );
+
+  const resolvedTimesOpen = resolveEffectiveTimesOpen(meta, inst);
+
+  if (hasInstTermDefaults && !teacherOverrodeAfterHead) {
+    return {
+      ...meta,
+      date: instDate || rawDate || DEFAULT_TERM_DATE,
+      nextTermBegins: instNext || rawNext || DEFAULT_NEXT_TERM_BEGINS,
+      timesOpen: resolvedTimesOpen,
+    };
+  }
+
   const hasTeacherSavedSettings =
     meta.termSettingsCustomized === true || rawNext.length > 0;
 
   if (hasTeacherSavedSettings) {
     return {
       ...meta,
-      date: rawDate || DEFAULT_TERM_DATE,
-      nextTermBegins: rawNext,
+      date: rawDate || instDate || DEFAULT_TERM_DATE,
+      nextTermBegins: rawNext || instNext,
       timesOpen: resolvedTimesOpen,
     };
   }
 
   return {
     ...meta,
-    date: DEFAULT_TERM_DATE,
-    nextTermBegins: DEFAULT_NEXT_TERM_BEGINS,
+    date: instDate || DEFAULT_TERM_DATE,
+    nextTermBegins: instNext || DEFAULT_NEXT_TERM_BEGINS,
     timesOpen: resolvedTimesOpen,
   };
 }

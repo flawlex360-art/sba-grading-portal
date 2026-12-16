@@ -490,14 +490,19 @@ export default function App() {
     return () => unsub();
   }, [institution?.id]);
 
-  // Keep class metadata aligned live whenever School Admin updates Headteacher's Name or School Days Open
+  // Keep class metadata aligned live whenever School Admin updates Headteacher's Name or School Term Defaults
   useEffect(() => {
     if (!institution) return;
     const hasHeadName = Object.prototype.hasOwnProperty.call(institution, 'headTeacherName');
     const instHeadTeacherName = hasHeadName ? String(institution.headTeacherName || '').trim() : null;
-    const instTimesOpen = Number(institution.timesOpen);
-    const hasInstTimesOpen = Number.isFinite(instTimesOpen) && instTimesOpen > 0;
-    const instTimesOpenUpdatedAt = String(institution.timesOpenUpdatedAt || '').trim();
+    const hasInstTermDefaults = Boolean(
+      String(institution.termDate || '').trim() ||
+      String(institution.nextTermBegins || '').trim() ||
+      (Number.isFinite(Number(institution.timesOpen)) && Number(institution.timesOpen) > 0)
+    );
+    const instTermUpdatedAt = String(
+      institution.termSettingsUpdatedAt || institution.timesOpenUpdatedAt || ''
+    ).trim();
 
     setMetadata((prev) => {
       if (!prev) return prev;
@@ -509,12 +514,19 @@ export default function App() {
         changed = true;
       }
 
-      if (hasInstTimesOpen) {
-        const effectiveDays = resolveEffectiveTimesOpen(prev, institution);
-        if (Number(prev.timesOpen) !== effectiveDays) {
-          next.timesOpen = effectiveDays;
-          if (instTimesOpenUpdatedAt) {
-            next.timesOpenUpdatedAt = instTimesOpenUpdatedAt;
+      if (hasInstTermDefaults) {
+        const synced = applyDefaultTermSettings(prev, institution);
+        if (
+          Number(prev.timesOpen) !== Number(synced.timesOpen) ||
+          String(prev.date || '') !== String(synced.date || '') ||
+          String(prev.nextTermBegins || '') !== String(synced.nextTermBegins || '')
+        ) {
+          next.timesOpen = synced.timesOpen;
+          next.date = synced.date;
+          next.nextTermBegins = synced.nextTermBegins;
+          if (instTermUpdatedAt) {
+            next.termSettingsUpdatedAt = instTermUpdatedAt;
+            next.timesOpenUpdatedAt = instTermUpdatedAt;
           }
           changed = true;
         }
@@ -907,13 +919,22 @@ export default function App() {
     const nextTimesOpen = Number.isFinite(parsedTimesOpen) && parsedTimesOpen >= 1
       ? parsedTimesOpen
       : (Number(metadata?.timesOpen) || DEFAULT_TIMES_OPEN);
+    const nextDate = String(newMeta?.date ?? metadata?.date ?? '').trim();
+    const nextReopen = String(newMeta?.nextTermBegins ?? metadata?.nextTermBegins ?? '').trim();
     const timesOpenChanged = nextTimesOpen !== Number(metadata?.timesOpen);
+    const termDatesChanged =
+      nextDate !== String(metadata?.date || '').trim() ||
+      nextReopen !== String(metadata?.nextTermBegins || '').trim();
+    const nowIso = new Date().toISOString();
     const sanitizedMeta = {
       ...(newMeta || {}),
       teacherName: cleanTeacherName,
       headTeacherName: lockedHeadTeacherName,
       timesOpen: nextTimesOpen,
-      ...(timesOpenChanged ? { timesOpenUpdatedAt: new Date().toISOString() } : {}),
+      date: nextDate,
+      nextTermBegins: nextReopen,
+      ...(timesOpenChanged ? { timesOpenUpdatedAt: nowIso } : {}),
+      ...(timesOpenChanged || termDatesChanged ? { termSettingsUpdatedAt: nowIso } : {}),
       termSettingsCustomized: true,
     };
     setMetadata(sanitizedMeta);
