@@ -321,7 +321,7 @@ export default function Dashboard({ metadata, institution, onSave, onStartNewYea
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 mb-1">DATE</label>
+                <label className="block text-[10px] font-bold text-zinc-500 dark:text-zinc-400 mb-1">VACATION DATE</label>
                 <input
                   type="date"
                   name="date"
