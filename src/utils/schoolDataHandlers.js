@@ -32,6 +32,8 @@ import {
   DEFAULT_TERM_DATE,
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
+  sanitizeWholeNumberInput,
+  resolveEffectiveTimesOpen,
   applyDefaultTermSettings,
   REPORT_PRINT_MODES,
   normalizeReportPrintMode,
@@ -49,6 +51,8 @@ export {
   DEFAULT_TERM_DATE,
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
+  sanitizeWholeNumberInput,
+  resolveEffectiveTimesOpen,
   applyDefaultTermSettings,
   REPORT_PRINT_MODES,
   normalizeReportPrintMode,
@@ -265,7 +269,7 @@ export function resolveActiveTeacherSubjects({
 export function buildClassTermMetadata({ classData, selectedTeacher, institution, selectedTerm }) {
   const baseMeta =
     classData?.metadata && typeof classData.metadata === 'object' ? classData.metadata : {};
-  const resolvedMeta = applyDefaultTermSettings(baseMeta);
+  const resolvedMeta = applyDefaultTermSettings(baseMeta, institution);
   const academicYear = resolvedMeta.academicYear || resolvedMeta.year || institution?.academicYear || '';
   const classLevel = resolvedMeta.classLevel || selectedTeacher?.assignedClass || '';
   return {

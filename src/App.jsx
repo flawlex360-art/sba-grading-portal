@@ -37,6 +37,7 @@ import {
   DEFAULT_TERM_DATE,
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
+  resolveEffectiveTimesOpen,
   applyDefaultTermSettings,
   REPORT_PRINT_MODES,
   normalizeReportPrintMode,
@@ -489,15 +490,37 @@ export default function App() {
     return () => unsub();
   }, [institution?.id]);
 
-  // Keep class metadata aligned live whenever School Admin updates Headteacher's Name
+  // Keep class metadata aligned live whenever School Admin updates Headteacher's Name or School Days Open
   useEffect(() => {
-    if (!institution || !Object.prototype.hasOwnProperty.call(institution, 'headTeacherName')) {
-      return;
-    }
-    const instHeadTeacherName = String(institution.headTeacherName || '').trim();
+    if (!institution) return;
+    const hasHeadName = Object.prototype.hasOwnProperty.call(institution, 'headTeacherName');
+    const instHeadTeacherName = hasHeadName ? String(institution.headTeacherName || '').trim() : null;
+    const instTimesOpen = Number(institution.timesOpen);
+    const hasInstTimesOpen = Number.isFinite(instTimesOpen) && instTimesOpen > 0;
+    const instTimesOpenUpdatedAt = String(institution.timesOpenUpdatedAt || '').trim();
+
     setMetadata((prev) => {
-      if (!prev || prev.headTeacherName === instHeadTeacherName) return prev;
-      return { ...prev, headTeacherName: instHeadTeacherName };
+      if (!prev) return prev;
+      let changed = false;
+      const next = { ...prev };
+
+      if (hasHeadName && prev.headTeacherName !== instHeadTeacherName) {
+        next.headTeacherName = instHeadTeacherName;
+        changed = true;
+      }
+
+      if (hasInstTimesOpen) {
+        const effectiveDays = resolveEffectiveTimesOpen(prev, institution);
+        if (Number(prev.timesOpen) !== effectiveDays) {
+          next.timesOpen = effectiveDays;
+          if (instTimesOpenUpdatedAt) {
+            next.timesOpenUpdatedAt = instTimesOpenUpdatedAt;
+          }
+          changed = true;
+        }
+      }
+
+      return changed ? next : prev;
     });
   }, [institution]);
 
@@ -637,7 +660,7 @@ export default function App() {
         const resolvedOwnTeacherName = !isSubTeacherForThisClass
           ? resolveSyncedTeacherName(currentProf?.name, data.metadata?.teacherName)
           : String(data.metadata?.teacherName || '').trim();
-        const hydratedTermMeta = applyDefaultTermSettings(data.metadata || {});
+        const hydratedTermMeta = applyDefaultTermSettings(data.metadata || {}, effectiveInst);
         const mergedMetadata = {
           ...hydratedTermMeta,
           teacherName: !isPlaceholderTeacherName(resolvedOwnTeacherName)
@@ -880,10 +903,17 @@ export default function App() {
     if (isSubjectTeacherMode) return;
     const lockedHeadTeacherName = resolveHeadTeacherName(institution, metadata);
     const cleanTeacherName = String(newMeta?.teacherName || '').trim();
+    const parsedTimesOpen = parseInt(String(newMeta?.timesOpen ?? ''), 10);
+    const nextTimesOpen = Number.isFinite(parsedTimesOpen) && parsedTimesOpen >= 1
+      ? parsedTimesOpen
+      : (Number(metadata?.timesOpen) || DEFAULT_TIMES_OPEN);
+    const timesOpenChanged = nextTimesOpen !== Number(metadata?.timesOpen);
     const sanitizedMeta = {
       ...(newMeta || {}),
       teacherName: cleanTeacherName,
       headTeacherName: lockedHeadTeacherName,
+      timesOpen: nextTimesOpen,
+      ...(timesOpenChanged ? { timesOpenUpdatedAt: new Date().toISOString() } : {}),
       termSettingsCustomized: true,
     };
     setMetadata(sanitizedMeta);

@@ -22,6 +22,62 @@ export const DEFAULT_NEXT_TERM_BEGINS = '2027-01-04';
 export const DEFAULT_TIMES_OPEN = 60;
 const LEGACY_DEFAULT_TIMES_OPEN = 57;
 
+/**
+ * Sanitizes a whole-number text input so users can freely clear the field without
+ * getting stuck with a leading zero (e.g., "059" -> "59", "" -> "", "0" -> "0").
+ *
+ * @param {string|number|null|undefined} rawValue
+ * @returns {string}
+ */
+export function sanitizeWholeNumberInput(rawValue) {
+  if (rawValue === null || rawValue === undefined) return '';
+  const digitsOnly = String(rawValue).replace(/[^\d]/g, '');
+  if (digitsOnly === '') return '';
+  return digitsOnly.replace(/^0+(\d)/, '$1');
+}
+
+/**
+ * Resolves the effective `timesOpen` (Total School Days Open) for a class, honoring:
+ * 1. A school-wide `institution.timesOpen` set by the Headteacher (unless the teacher
+ *    explicitly saved a newer class-specific `timesOpenUpdatedAt` afterwards).
+ * 2. Any teacher-saved class value when the Headteacher has not set a school-wide value.
+ * 3. The system default (`60`) for untouched legacy classes.
+ *
+ * @param {object|null|undefined} rawMetadata
+ * @param {object|null|undefined} [institution=null]
+ * @returns {number}
+ */
+export function resolveEffectiveTimesOpen(rawMetadata = {}, institution = null) {
+  const meta = rawMetadata && typeof rawMetadata === 'object' ? rawMetadata : {};
+  const inst = institution && typeof institution === 'object' ? institution : null;
+
+  const instOpenNum = Number(inst?.timesOpen);
+  const hasInstOpen = Number.isFinite(instOpenNum) && instOpenNum > 0;
+  const metaOpenNum = Number(meta.timesOpen);
+  const hasMetaOpen = Number.isFinite(metaOpenNum) && metaOpenNum > 0;
+
+  if (hasInstOpen) {
+    const instUpdated = String(inst?.timesOpenUpdatedAt || '').trim();
+    const metaUpdated = String(meta.timesOpenUpdatedAt || '').trim();
+    if (hasMetaOpen && metaUpdated && (!instUpdated || metaUpdated > instUpdated)) {
+      return Math.round(metaOpenNum);
+    }
+    return Math.round(instOpenNum);
+  }
+
+  const rawNext = String(meta.nextTermBegins || '').trim();
+  const hasTeacherSavedSettings =
+    meta.termSettingsCustomized === true || rawNext.length > 0;
+
+  if (hasTeacherSavedSettings) {
+    return hasMetaOpen ? Math.round(metaOpenNum) : DEFAULT_TIMES_OPEN;
+  }
+
+  return hasMetaOpen && metaOpenNum !== LEGACY_DEFAULT_TIMES_OPEN
+    ? Math.round(metaOpenNum)
+    : DEFAULT_TIMES_OPEN;
+}
+
 export const REPORT_PRINT_MODES = {
   BOTH: 'both',
   FIRST_ONLY: 'first-only',
@@ -61,17 +117,17 @@ export function formatReportAttendanceValue(rawAttendance) {
 
 /**
  * Applies default term dates (`2026-12-17`, next term `2027-01-04`) and default
- * `timesOpen` (`60`) ONLY when a teacher has NOT already configured their Home
- * settings. Any teacher-saved dates or days-open values are strictly preserved.
+ * `timesOpen` (`60`, or the Headteacher's school-wide setting when configured)
+ * ONLY without clobbering teacher-saved settings.
  * @param {object|null|undefined} rawMetadata
+ * @param {object|null|undefined} [institution=null]
  * @returns {object}
  */
-export function applyDefaultTermSettings(rawMetadata = {}) {
+export function applyDefaultTermSettings(rawMetadata = {}, institution = null) {
   const meta = rawMetadata && typeof rawMetadata === 'object' ? rawMetadata : {};
   const rawDate = String(meta.date || '').trim();
   const rawNext = String(meta.nextTermBegins || '').trim();
-  const rawOpenNum = Number(meta.timesOpen);
-  const hasPositiveOpen = Number.isFinite(rawOpenNum) && rawOpenNum > 0;
+  const resolvedTimesOpen = resolveEffectiveTimesOpen(meta, institution);
   const hasTeacherSavedSettings =
     meta.termSettingsCustomized === true || rawNext.length > 0;
 
@@ -80,7 +136,7 @@ export function applyDefaultTermSettings(rawMetadata = {}) {
       ...meta,
       date: rawDate || DEFAULT_TERM_DATE,
       nextTermBegins: rawNext,
-      timesOpen: hasPositiveOpen ? rawOpenNum : DEFAULT_TIMES_OPEN,
+      timesOpen: resolvedTimesOpen,
     };
   }
 
@@ -88,10 +144,7 @@ export function applyDefaultTermSettings(rawMetadata = {}) {
     ...meta,
     date: DEFAULT_TERM_DATE,
     nextTermBegins: DEFAULT_NEXT_TERM_BEGINS,
-    timesOpen:
-      hasPositiveOpen && rawOpenNum !== LEGACY_DEFAULT_TIMES_OPEN
-        ? rawOpenNum
-        : DEFAULT_TIMES_OPEN,
+    timesOpen: resolvedTimesOpen,
   };
 }
 

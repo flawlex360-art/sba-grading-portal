@@ -11,7 +11,12 @@ import {
   resolveSchoolLevel,
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
-import { DEFAULT_TIMES_OPEN, REPORT_PRINT_MODES, normalizeReportPrintMode } from '../utils/schoolDataHandlers';
+import {
+  DEFAULT_TIMES_OPEN,
+  REPORT_PRINT_MODES,
+  normalizeReportPrintMode,
+  sanitizeWholeNumberInput,
+} from '../utils/schoolDataHandlers';
 
 const PRINT_MODE_STORAGE_KEY = 'reportCardPrintMode';
 
@@ -448,13 +453,19 @@ export default function ReportEditor({
                         ATTENDANCE (Max: {metadata.timesOpen || DEFAULT_TIMES_OPEN})
                       </label>
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
                         value={attendance}
-                        onChange={(e) => setAttendance(e.target.value)}
-                        onBlur={(e) => saveFormDirect({ attendance: e.target.value })}
-                        min={0}
-                        max={metadata.timesOpen || DEFAULT_TIMES_OPEN}
-                        required
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => {
+                          const clean = sanitizeWholeNumberInput(e.target.value);
+                          const maxDays = Number(metadata.timesOpen) || DEFAULT_TIMES_OPEN;
+                          if (clean !== '' && parseInt(clean, 10) > maxDays) return;
+                          setAttendance(clean);
+                        }}
+                        onBlur={(e) => saveFormDirect({ attendance: sanitizeWholeNumberInput(e.target.value) })}
+                        placeholder="0"
                         className="w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
                       />
                     </div>
