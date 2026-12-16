@@ -1,8 +1,13 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen, Download, X, ShieldCheck } from 'lucide-react';
+import toast from 'react-hot-toast';
 import ReportCard from './ReportCard';
 import ReportPaperPreview from './ReportPaperPreview';
 import { computeCumulativePromotion, resolveEffectiveParentAdvisory } from '../utils/calculations';
+import {
+  generateReportCardsPdf,
+  buildReportPdfSummary,
+} from '../utils/reportCardPdfGenerator';
 import {
   SCHOOL_LEVELS,
   KG_PROFICIENCY_SCALE,
@@ -58,6 +63,12 @@ export default function ReportEditor({
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [printPageMode, setPrintPageMode] = useState(loadSavedPrintMode);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [pdfScope, setPdfScope] = useState('all'); // 'all' | 'single'
+  const [pdfPageMode, setPdfPageMode] = useState(loadSavedPrintMode);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const pdfLockRef = useRef(false);
+  const pdfCooldownUntilRef = useRef(0);
   
   // Local form state
   const [attendance, setAttendance] = useState(0);
@@ -264,6 +275,91 @@ export default function ReportEditor({
     onPrintAll(printPageMode, promotionMap);
   };
 
+  const handleOpenPdfModal = () => {
+    if (isGeneratingPdf || pdfLockRef.current) return;
+    if (!students || students.length === 0) {
+      toast.error('No learners found to save as PDF.');
+      return;
+    }
+    const now = Date.now();
+    if (now < pdfCooldownUntilRef.current) {
+      toast('PDF was just downloaded. Please wait a moment before downloading again.', {
+        id: 'pdf-cooldown',
+        duration: 2500,
+      });
+      return;
+    }
+    setPdfPageMode(printPageMode);
+    setPdfScope(students.length === 1 && selectedStudent ? 'single' : 'all');
+    setPdfModalOpen(true);
+  };
+
+  const handleConfirmPdfDownload = async () => {
+    if (pdfLockRef.current || isGeneratingPdf) return;
+    const now = Date.now();
+    if (now < pdfCooldownUntilRef.current) {
+      toast('PDF already downloaded. Wait a moment before downloading again.', {
+        id: 'pdf-cooldown',
+        duration: 2500,
+      });
+      return;
+    }
+
+    // Merge live form edits for the currently selected learner so the PDF matches the preview 100%
+    const liveMergedStudents = (students || []).map((s) =>
+      previewStudent && s.sn === previewStudent.sn ? previewStudent : s
+    );
+    const summary = buildReportPdfSummary({
+      students: liveMergedStudents,
+      scope: pdfScope,
+      selectedStudent: previewStudent || selectedStudent,
+      pageMode: pdfPageMode,
+      schoolName: institution?.schoolName || metadata?.schoolName || 'School',
+      classLevel: metadata?.classLevel || 'Class',
+      viewingTerm,
+    });
+
+    if (summary.learnerCount === 0) {
+      toast.error('No learners selected for PDF download.');
+      return;
+    }
+
+    pdfLockRef.current = true;
+    setIsGeneratingPdf(true);
+    const toastId = toast.loading(
+      `Preparing PDF (${summary.learnerCount} ${summary.learnerCount === 1 ? 'learner' : 'learners'}, ${summary.totalPages} ${summary.totalPages === 1 ? 'page' : 'pages'})...`
+    );
+
+    try {
+      handleSelectPrintMode(pdfPageMode);
+      const result = await generateReportCardsPdf({
+        students: summary.targetStudents,
+        metadata,
+        calculatedScores: computedResults,
+        teacherSubjects,
+        viewingTerm,
+        institution,
+        pageMode: summary.pageMode,
+        promotionMap,
+        download: true,
+        filename: summary.filename,
+      });
+
+      pdfCooldownUntilRef.current = Date.now() + 3000;
+      setPdfModalOpen(false);
+      toast.success(`Saved ${result.filename} (${result.pageCount} pages)`, {
+        id: toastId,
+        duration: 5000,
+      });
+    } catch (err) {
+      console.error('PDF generation failed:', err);
+      toast.error(err?.message || 'Failed to generate PDF. Please try again.', { id: toastId });
+    } finally {
+      pdfLockRef.current = false;
+      setIsGeneratingPdf(false);
+    }
+  };
+
   // Filter students based on search query
   const filteredStudents = students.filter(s =>
     s.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -372,6 +468,16 @@ export default function ReportEditor({
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={handleOpenPdfModal}
+              disabled={isGeneratingPdf || !students || students.length === 0}
+              className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
+              title="Download crisp PDF directly onto your phone or computer (Front & Back or Page 1 Only)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {isGeneratingPdf ? 'Saving PDF...' : 'Save as PDF'}
+            </button>
             {selectedStudent && (
               <button
                 type="button"
@@ -803,6 +909,189 @@ export default function ReportEditor({
         </div>
 
       </div>
+
+      {/* Save as PDF Verification Modal (prevents accidental or repeated downloads) */}
+      {pdfModalOpen && (() => {
+        const modalSummary = buildReportPdfSummary({
+          students,
+          scope: pdfScope,
+          selectedStudent: previewStudent || selectedStudent,
+          pageMode: pdfPageMode,
+          schoolName: institution?.schoolName || metadata?.schoolName || 'School',
+          classLevel: metadata?.classLevel || 'Class',
+          viewingTerm,
+        });
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 no-print"
+            onClick={() => !isGeneratingPdf && setPdfModalOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="save-pdf-modal-title"
+              className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 shrink-0">
+                    <Download className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 id="save-pdf-modal-title" className="text-sm font-bold text-zinc-900 dark:text-white">
+                      Save Report Cards as PDF
+                    </h3>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Confirm your layout below to download a crisp, properly paginated PDF directly to your device.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf}
+                  onClick={() => setPdfModalOpen(false)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Step 1: Scope */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  1. Select learners
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isGeneratingPdf}
+                    onClick={() => setPdfScope('all')}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      pdfScope === 'all'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">All Learners</div>
+                    <div className="text-[11px] opacity-75 mt-0.5">
+                      {students.length} {students.length === 1 ? 'learner' : 'learners'}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGeneratingPdf || !selectedStudent}
+                    onClick={() => setPdfScope('single')}
+                    className={`p-3 rounded-xl border text-left transition-all disabled:opacity-40 ${
+                      pdfScope === 'single'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">Current Learner</div>
+                    <div className="text-[11px] opacity-75 mt-0.5 truncate">
+                      {selectedStudent?.name || 'None selected'}
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Step 2: Page Layout */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  2. Select page layout
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isGeneratingPdf}
+                    onClick={() => setPdfPageMode(REPORT_PRINT_MODES.BOTH)}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      pdfPageMode === REPORT_PRINT_MODES.BOTH
+                        ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      Front &amp; Back
+                    </div>
+                    <div className="text-[11px] opacity-75 mt-0.5">2 pages per learner</div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGeneratingPdf}
+                    onClick={() => setPdfPageMode(REPORT_PRINT_MODES.FIRST_ONLY)}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      pdfPageMode === REPORT_PRINT_MODES.FIRST_ONLY
+                        ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      Page 1 Only
+                    </div>
+                    <div className="text-[11px] opacity-75 mt-0.5">1 page per learner</div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Verification Summary */}
+              <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-800 p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-zinc-800 dark:text-zinc-200">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Download Verification</span>
+                </div>
+                <div className="text-[11px] text-zinc-600 dark:text-zinc-400 space-y-0.5">
+                  <div>
+                    <strong>{metadata?.classLevel || 'Class'}</strong> · {viewingTerm} ·{' '}
+                    <strong>{modalSummary.learnerCount}</strong>{' '}
+                    {modalSummary.learnerCount === 1 ? 'learner' : 'learners'} ·{' '}
+                    <strong>{modalSummary.totalPages}</strong>{' '}
+                    {modalSummary.totalPages === 1 ? 'page' : 'pages'} (A4)
+                  </div>
+                  <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate" title={modalSummary.filename}>
+                    File: {modalSummary.filename}
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf}
+                  onClick={() => setPdfModalOpen(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf || modalSummary.learnerCount === 0}
+                  onClick={handleConfirmPdfDownload}
+                  className="px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isGeneratingPdf ? (
+                    <>
+                      <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      Generating PDF...
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3.5 h-3.5" />
+                      Confirm &amp; Download PDF
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
