@@ -1,4 +1,36 @@
 import React from 'react';
+import { formatReportAttendanceValue } from '../utils/parentReportHelpers';
+
+/**
+ * Renders learner attendance as "<count> OUT OF <timesOpen>", or leaves a clean
+ * writable blank line before "OUT OF <timesOpen>" when attendance is 0 or unset
+ * so teachers can write it by pen after printing.
+ */
+export function ReportAttendanceDisplay({
+  attendance,
+  overallMax,
+  valueTextClass = 'text-[15px]',
+  outOfTextClass = 'text-[13.5px]',
+}) {
+  const displayAttendance = formatReportAttendanceValue(attendance);
+
+  return (
+    <span className={`font-bold ${valueTextClass} text-black tabular-nums`}>
+      {displayAttendance ? (
+        displayAttendance
+      ) : (
+        <span
+          aria-label="Blank attendance space"
+          data-attendance-blank="true"
+          className="inline-block min-w-[38px] border-b border-zinc-600 align-baseline"
+        >
+          &nbsp;
+        </span>
+      )}{' '}
+      <span className={`font-normal ${outOfTextClass} text-black`}>OUT OF {overallMax}</span>
+    </span>
+  );
+}
 
 /**
  * Compact header rendered at the top of Page 2 of printed/previewed report cards

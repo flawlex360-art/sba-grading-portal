@@ -23,6 +23,25 @@ export const DEFAULT_TIMES_OPEN = 60;
 const LEGACY_DEFAULT_TIMES_OPEN = 57;
 
 /**
+ * Formats learner attendance for report cards.
+ * Returns an empty string when attendance is 0, negative, or blank so printed
+ * report cards leave a clean writable blank space for pen entry.
+ *
+ * @param {string|number|null|undefined} rawAttendance
+ * @returns {string}
+ */
+export function formatReportAttendanceValue(rawAttendance) {
+  if (rawAttendance === null || rawAttendance === undefined) return '';
+  const clean = String(rawAttendance).trim();
+  if (!clean) return '';
+  const num = Number(clean);
+  if (!Number.isNaN(num)) {
+    return num > 0 ? clean : '';
+  }
+  return clean;
+}
+
+/**
  * Applies default term dates (`2026-12-17`, next term `2027-01-04`) and default
  * `timesOpen` (`60`) ONLY when a teacher has NOT already configured their Home
  * settings. Any teacher-saved dates or days-open values are strictly preserved.

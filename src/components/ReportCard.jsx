@@ -7,6 +7,7 @@ import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import {
   ReportContinuationHeader,
+  ReportAttendanceDisplay,
   ReportConductRemarksSection,
   ReportSignaturesBlock,
   ReportPageFooter,
@@ -284,10 +285,12 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
               </div>
               <div className="flex gap-1.5 items-baseline whitespace-nowrap">
                 <span className="text-black font-bold uppercase shrink-0">Attendance:</span>
-                <span className="font-bold text-[15px] text-black tabular-nums">
-                  {student.attendance || 0}{' '}
-                  <span className="font-normal text-[13px] text-black">OUT OF {overallMax}</span>
-                </span>
+                <ReportAttendanceDisplay
+                  attendance={student.attendance}
+                  overallMax={overallMax}
+                  valueTextClass="text-[15px]"
+                  outOfTextClass="text-[13px]"
+                />
               </div>
             </div>
           ) : (
@@ -301,10 +304,12 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
               </div>
               <div className="flex gap-2 items-baseline">
                 <span className="text-black font-bold uppercase whitespace-nowrap shrink-0">Attendance:</span>
-                <span className="font-bold text-[15px] text-black">
-                  {student.attendance || 0}{' '}
-                  <span className="font-normal text-[13.5px] text-black">OUT OF {overallMax}</span>
-                </span>
+                <ReportAttendanceDisplay
+                  attendance={student.attendance}
+                  overallMax={overallMax}
+                  valueTextClass="text-[15px]"
+                  outOfTextClass="text-[13.5px]"
+                />
               </div>
             </div>
           )}

@@ -15,6 +15,7 @@ import {
 import { db } from '../utils/firebase';
 import {
   PARENT_REPORT_TTL_DAYS,
+  formatReportAttendanceValue,
   getParentReportDocId,
   isParentReportExpired,
 } from '../utils/parentReportHelpers';
@@ -168,10 +169,11 @@ export default function PublicParentReportView({ token }) {
     : 0;
   const validUntil = formatReadableDate(report.expiresAt);
   const reopeningDisplay = formatReadableDate(report.reopeningDate);
-  const attendanceLabel = report.attendance
+  const displayAttendance = formatReportAttendanceValue(report.attendance);
+  const attendanceLabel = displayAttendance
     ? report.timesOpen
-      ? `${report.attendance} / ${report.timesOpen} days`
-      : `${report.attendance} days`
+      ? `${displayAttendance} / ${report.timesOpen} days`
+      : `${displayAttendance} days`
     : 'Not recorded';
 
   return (

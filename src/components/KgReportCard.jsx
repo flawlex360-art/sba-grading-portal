@@ -13,6 +13,7 @@ import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import {
   ReportContinuationHeader,
+  ReportAttendanceDisplay,
   ReportConductRemarksSection,
   ReportSignaturesBlock,
   ReportPageFooter,
@@ -258,10 +259,12 @@ export default function KgReportCard({
 
           <div className="border-[1.5px] border-black rounded bg-zinc-50 px-3 py-1 text-[13.5px] font-semibold flex items-baseline gap-2.5">
             <span className="text-black font-bold uppercase whitespace-nowrap shrink-0">Attendance:</span>
-            <span className="font-bold text-[14.5px] text-black">
-              {student.attendance || 0}{' '}
-              <span className="font-normal text-[13px] text-black">OUT OF {overallMax}</span>
-            </span>
+            <ReportAttendanceDisplay
+              attendance={student.attendance}
+              overallMax={overallMax}
+              valueTextClass="text-[14.5px]"
+              outOfTextClass="text-[13px]"
+            />
           </div>
         </div>
 
