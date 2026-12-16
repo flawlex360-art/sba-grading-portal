@@ -34,6 +34,9 @@ import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../con
 import {
   buildTeacherSubjectInfo,
   buildClassTermMetadata,
+  groupAndSortClassesByLevel,
+  getClassSubjectStatus,
+  computeClassSubjectTogglePlan,
   resolveHeadTeacherName,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
@@ -145,91 +148,61 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
     }
   };
 
-  const handleToggleSchoolSubject = async (subjectObj, shouldDisable) => {
-    if (!institution?.id || !subjectObj?.key) {
-      toast.error("No active school or subject selected.");
+  const handleToggleClassSubject = async (targetClass, subjectObj, shouldRemove) => {
+    if (!institution?.id || !targetClass?.uid || !subjectObj?.key) {
+      toast.error("Please select a class and subject first.");
       return false;
     }
 
-    const targetKey = String(subjectObj.key).trim().toUpperCase();
-    const targetName = String(subjectObj.name || targetKey).trim();
-    const existingDisabled = getInstitutionDisabledSubjectKeys(institution);
-    const nextDisabled = shouldDisable
-      ? [...new Set([...existingDisabled, targetKey])]
-      : existingDisabled.filter((k) => k !== targetKey);
+    const plan = computeClassSubjectTogglePlan({
+      targetClass,
+      subjectObj,
+      shouldRemove,
+      teachers,
+      institution,
+    });
+    if (plan.error) {
+      toast.error(plan.error);
+      return false;
+    }
+
+    const targetName = String(subjectObj.name || subjectObj.key).trim();
+    const className = targetClass.assignedClass || 'Selected Class';
 
     try {
       const batch = writeBatch(db);
-      batch.set(
-        doc(db, "institutions", institution.id),
-        { disabledSubjects: nextDisabled },
-        { merge: true }
-      );
+      batch.update(doc(db, "teachers", plan.targetUid), plan.targetPatch);
 
-      const isOptionalElective = targetKey === 'FRENCH' || targetKey === 'ARABIC';
+      if (Array.isArray(plan.institutionNextDisabled)) {
+        batch.set(
+          doc(db, "institutions", institution.id),
+          { disabledSubjects: plan.institutionNextDisabled },
+          { merge: true }
+        );
+      }
 
-      teachers.forEach((t) => {
-        if (!t?.uid || t.isAdmin || t.isSeniorSuperUser) return;
-        const isFormMaster = t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher';
-        const patch = {};
-
-        if (shouldDisable) {
-          if (Array.isArray(t.subjects) && t.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)) {
-            patch.subjects = t.subjects.filter((s) => String(s?.key || '').trim().toUpperCase() !== targetKey);
-          }
-          if (t.classAllocations && typeof t.classAllocations === 'object') {
-            let allocChanged = false;
-            const nextAlloc = structuredClone(t.classAllocations);
-            const nextAllocKeys = structuredClone(t.allocationKeys || {});
-            Object.entries(nextAlloc).forEach(([cUid, entry]) => {
-              if (entry && Array.isArray(entry.subjects) && entry.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)) {
-                allocChanged = true;
-                entry.subjects = entry.subjects.filter((s) => String(s?.key || '').trim().toUpperCase() !== targetKey);
-                if (entry.subjects.length === 0) {
-                  delete nextAlloc[cUid];
-                  delete nextAllocKeys[cUid];
-                } else {
-                  nextAllocKeys[cUid] = entry.subjects.map((s) => s.key);
-                }
-              }
-            });
-            if (allocChanged) {
-              patch.classAllocations = nextAlloc;
-              patch.allocationKeys = nextAllocKeys;
-            }
-          }
-        } else if (isFormMaster && !isOptionalElective) {
-          const clsLevel = resolveSchoolLevel(t.assignedClass, t.level);
-          const allowedForClass = getDefaultSubjectsListForLevel(clsLevel, t.assignedClass, nextDisabled);
-          const matchedSub = allowedForClass.find((s) => String(s.key || '').trim().toUpperCase() === targetKey);
-          if (
-            matchedSub &&
-            Array.isArray(t.subjects) &&
-            t.subjects.length > 0 &&
-            !t.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)
-          ) {
-            patch.subjects = [...t.subjects, matchedSub];
-          }
-        }
-
-        if (Object.keys(patch).length > 0) {
-          batch.update(doc(db, "teachers", t.uid), patch);
+      (plan.otherTeacherPatches || []).forEach(({ uid, patch }) => {
+        if (uid && patch && Object.keys(patch).length > 0) {
+          batch.update(doc(db, "teachers", uid), patch);
         }
       });
 
       await batch.commit();
-      handlePackageSaved({ disabledSubjects: nextDisabled });
+
+      if (Array.isArray(plan.institutionNextDisabled)) {
+        handlePackageSaved({ disabledSubjects: plan.institutionNextDisabled });
+      }
       await fetchTeachersList();
 
       toast.success(
-        shouldDisable
-          ? `"${targetName}" removed from all classes, teacher portals, and report cards (even if marks were entered).`
-          : `"${targetName}" restored to your school's available subjects.`
+        shouldRemove
+          ? `"${targetName}" removed from ${className}. Hidden from teacher portals and report cards.`
+          : `"${targetName}" is now active in ${className}.`
       );
       return true;
     } catch (err) {
-      console.error("Failed updating school subjects:", err);
-      toast.error(`Failed to ${shouldDisable ? 'remove' : 'restore'} "${targetName}". Please try again.`);
+      console.error("Failed updating class subject:", err);
+      toast.error(`Failed to ${shouldRemove ? 'remove' : 'restore'} "${targetName}" for ${className}.`);
       return false;
     }
   };
@@ -553,7 +526,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               fetchTeachersList={fetchTeachersList}
               fetching={teachersLoading}
               institution={institution}
-              onToggleSchoolSubject={handleToggleSchoolSubject}
+              onToggleClassSubject={handleToggleClassSubject}
               initialTeacherId={editingSubjectTeacherId}
               clearInitialTeacherId={() => setEditingSubjectTeacherId('')}
             />
@@ -1715,42 +1688,34 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 // Sub-components for Admin Tabs
 // -------------------------------------------------------------
 
-function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, institution, onToggleSchoolSubject, initialTeacherId, clearInitialTeacherId }) {
+function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, institution, onToggleClassSubject, initialTeacherId, clearInitialTeacherId }) {
   const [mode, setMode] = useState('existing'); // 'existing' | 'new'
+  const [subjectLevelTab, setSubjectLevelTab] = useState(SCHOOL_LEVELS.PRIMARY);
+  const [selectedSubjectClassUid, setSelectedSubjectClassUid] = useState('');
   const [confirmRemoveKey, setConfirmRemoveKey] = useState('');
   const [updatingSubjectKey, setUpdatingSubjectKey] = useState('');
   const disabledSubjectKeys = getInstitutionDisabledSubjectKeys(institution);
   const disabledKeySet = new Set(disabledSubjectKeys);
   const activeJhsSubjects = JHS_SUBJECTS_LIST.filter((s) => !disabledKeySet.has(s.key.toUpperCase()));
 
-  // Build deduplicated list of all subjects used across this school's classes + disabled subjects
-  const schoolSubjectsCatalog = (() => {
-    const byKey = new Map();
-    const addSub = (sub) => {
-      const k = String(sub?.key || '').trim().toUpperCase();
-      if (!k || k === 'OWOP') return;
-      if (!byKey.has(k)) {
-        byKey.set(k, { name: String(sub?.name || k).trim(), key: k });
-      }
-    };
-    teachers.forEach((t) => {
-      if (t.role === 'subject_teacher' || t.assignedClass === 'Subject Teacher') return;
-      const clsLevel = resolveSchoolLevel(t.assignedClass, t.level);
-      if (clsLevel === SCHOOL_LEVELS.KG) return;
-      const clsSubs = Array.isArray(t.subjects) && t.subjects.length > 0
-        ? filterActiveSubjectsForLevel(t.subjects, clsLevel, t.assignedClass)
-        : getDefaultSubjectsListForLevel(clsLevel, t.assignedClass);
-      clsSubs.forEach(addSub);
-    });
-    // Ensure any disabled subject stays visible so the Headteacher can restore it later
-    [...JHS_SUBJECTS_LIST, ...PRIMARY_SUBJECTS_LIST, ...KG_LEARNING_AREAS].forEach((sub) => {
-      if (disabledKeySet.has(sub.key.toUpperCase())) addSub(sub);
-    });
-    return Array.from(byKey.values());
-  })();
-
-  const activeSchoolSubjects = schoolSubjectsCatalog.filter((s) => !disabledKeySet.has(s.key));
-  const removedSchoolSubjects = schoolSubjectsCatalog.filter((s) => disabledKeySet.has(s.key));
+  // Group and naturally sort Primary and JHS classes for class-by-class subject removal
+  const { primaryClasses, jhsClasses } = groupAndSortClassesByLevel(teachers);
+  const hasPrimaryClasses = primaryClasses.length > 0;
+  const hasJhsClasses = jhsClasses.length > 0;
+  const hasBothLevels = hasPrimaryClasses && hasJhsClasses;
+  const effectiveSubjectLevel = hasBothLevels
+    ? subjectLevelTab
+    : (hasPrimaryClasses ? SCHOOL_LEVELS.PRIMARY : SCHOOL_LEVELS.JHS);
+  const visibleLevelClasses =
+    effectiveSubjectLevel === SCHOOL_LEVELS.PRIMARY ? primaryClasses : jhsClasses;
+  const selectedSubjectClass =
+    visibleLevelClasses.find((c) => c.uid === selectedSubjectClassUid) || visibleLevelClasses[0] || null;
+  const selectedClassSubjectStatus = getClassSubjectStatus(selectedSubjectClass, institution);
+  const classNameCounts = visibleLevelClasses.reduce((acc, cls) => {
+    const label = String(cls.assignedClass || '').trim().toUpperCase();
+    acc[label] = (acc[label] || 0) + 1;
+    return acc;
+  }, {});
   const [selectedTeacherUid, setSelectedTeacherUid] = useState('');
   const [teacherRoleType, setTeacherRoleType] = useState('subject_teacher'); // 'subject_teacher' | 'class_teacher'
   const [homeClass, setHomeClass] = useState('BS. 7');
@@ -2570,14 +2535,7 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800/60">
-                  {filterActiveSubjectsForLevel(
-                    Array.isArray(selectedCoverageClass.subjects) && selectedCoverageClass.subjects.length > 0
-                      ? selectedCoverageClass.subjects
-                      : JHS_SUBJECTS_LIST.filter(s => s.key !== 'FRENCH' && s.key !== 'ARABIC'),
-                    SCHOOL_LEVELS.JHS,
-                    selectedCoverageClass.assignedClass,
-                    disabledSubjectKeys
-                  ).map(sub => {
+                  {buildTeacherSubjectInfo(selectedCoverageClass, null, institution).teacherSubjects.map(sub => {
                     // Find subject teacher assigned to (selectedCoverageClass.uid, sub.key)
                     const assignedSubTeacher = teachers.find(t =>
                       t.classAllocations?.[selectedCoverageClass.uid]?.subjects?.some(s => s.key === sub.key)
@@ -2648,119 +2606,290 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
       </div>
       </div>
 
-      {/* School-Wide Subject Removal & Restore Card (At bottom of page; works across ALL classes even if marks were entered) */}
-      {institution?.id && schoolSubjectsCatalog.length > 0 && (
-        <div className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <div className="flex items-center gap-2">
-              <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
-                  Remove or Restore School Subjects (All Classes)
-                </h3>
-                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                  Removing a subject completely hides it from every teacher&apos;s portal, Gradebook, and Report Cards across the school — even if marks were already entered. (To remove a subject from just one class, edit that class under Class Management.)
-                </p>
-              </div>
+      {/* Minimalist Class-by-Class Subject Removal & Restore Card (Sorted into Primary & JHS) */}
+      {institution?.id && (
+        <section
+          aria-label="Remove or Restore Subjects by Class"
+          style={{ fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}
+          className="bg-white dark:bg-[#0e0e11] rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 p-5 sm:p-7 space-y-6 shadow-sm"
+        >
+          {/* Minimalist Header */}
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 dark:border-zinc-800/80 pb-4">
+            <div className="space-y-1">
+              <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-900 dark:text-zinc-100">
+                Remove or Restore Subjects by Class
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed max-w-2xl">
+                Choose a class to hide or restore subjects. Removed subjects disappear from teacher portals and report cards, even if marks were already entered.
+              </p>
             </div>
+            {!hasBothLevels && (hasPrimaryClasses || hasJhsClasses) && (
+              <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800">
+                {hasPrimaryClasses ? 'Primary' : 'JHS'}
+              </span>
+            )}
           </div>
 
-          <div className="space-y-3">
-            <div>
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
-                Active Subjects ({activeSchoolSubjects.length})
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {activeSchoolSubjects.map((sub) => {
-                  const isConfirming = confirmRemoveKey === sub.key;
-                  const isBusy = updatingSubjectKey === sub.key;
-                  return (
-                    <div
-                      key={sub.key}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                        isConfirming
-                          ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-400 dark:border-rose-700 text-rose-800 dark:text-rose-200'
-                          : 'bg-zinc-50 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200'
-                      }`}
-                    >
-                      <span>{sub.name}</span>
-                      <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
-                      {isConfirming ? (
-                        <div className="inline-flex items-center gap-1 ml-1">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={async () => {
-                              setUpdatingSubjectKey(sub.key);
-                              await onToggleSchoolSubject?.(sub, true);
-                              setUpdatingSubjectKey('');
-                              setConfirmRemoveKey('');
-                            }}
-                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
-                          >
-                            {isBusy ? 'Removing...' : 'Confirm Remove'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmRemoveKey('')}
-                            className="px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 text-[10px] font-semibold"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={Boolean(updatingSubjectKey)}
-                          onClick={() => setConfirmRemoveKey(sub.key)}
-                          title={`Completely remove ${sub.name} from all classes & report cards`}
-                          className="ml-1 p-0.5 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors disabled:opacity-40"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+          {!hasPrimaryClasses && !hasJhsClasses ? (
+            <div className="py-8 text-center text-xs text-zinc-500 dark:text-zinc-400 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800">
+              No Primary or JHS classes found yet. Add classes under Class Management first.
             </div>
+          ) : (
+            <div className="space-y-5">
+              {/* Step 1: Primary / JHS Section Switcher (only shown when school runs both levels) */}
+              {hasBothLevels && (
+                <div className="space-y-2">
+                  <span className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    1. Select level
+                  </span>
+                  <div className="inline-flex p-1 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800">
+                    {[
+                      { id: SCHOOL_LEVELS.PRIMARY, label: 'Primary', count: primaryClasses.length },
+                      { id: SCHOOL_LEVELS.JHS, label: 'JHS', count: jhsClasses.length },
+                    ].map((lvl) => {
+                      const isActive = effectiveSubjectLevel === lvl.id;
+                      return (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          onClick={() => {
+                            setSubjectLevelTab(lvl.id);
+                            setSelectedSubjectClassUid('');
+                            setConfirmRemoveKey('');
+                          }}
+                          className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
+                            isActive
+                              ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-sm'
+                              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <span>{lvl.label}</span>
+                          <span className={`text-[11px] ${isActive ? 'text-zinc-500 dark:text-zinc-400' : 'text-zinc-400 dark:text-zinc-500'}`}>
+                            {lvl.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-            {removedSchoolSubjects.length > 0 && (
-              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-500 mb-2">
-                  Removed Subjects — Hidden Everywhere ({removedSchoolSubjects.length})
+              {/* Step 2: Class Picker */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  {hasBothLevels ? '2. Select class' : 'Select class'}
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {removedSchoolSubjects.map((sub) => {
-                    const isBusy = updatingSubjectKey === sub.key;
+                  {visibleLevelClasses.map((cls) => {
+                    const isSelected = selectedSubjectClass?.uid === cls.uid;
+                    const clsStatus = getClassSubjectStatus(cls, institution);
+                    const dupCount = classNameCounts[String(cls.assignedClass || '').trim().toUpperCase()] || 1;
+                    const firstName = String(cls.name || '').trim().split(/\s+/)[0];
                     return (
-                      <div
-                        key={sub.key}
-                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-100/60 dark:bg-zinc-900/30 text-xs text-zinc-500 dark:text-zinc-400"
+                      <button
+                        key={cls.uid}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSubjectClassUid(cls.uid);
+                          setConfirmRemoveKey('');
+                        }}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-medium transition-all flex items-center gap-2 ${
+                          isSelected
+                            ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-900 dark:border-zinc-100 shadow-sm'
+                            : 'bg-white dark:bg-zinc-900/50 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                        }`}
                       >
-                        <span className="line-through font-medium">{sub.name}</span>
-                        <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={async () => {
-                            setUpdatingSubjectKey(sub.key);
-                            await onToggleSchoolSubject?.(sub, false);
-                            setUpdatingSubjectKey('');
-                          }}
-                          className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
-                        >
-                          {isBusy ? 'Restoring...' : 'Restore'}
-                        </button>
-                      </div>
+                        <span>
+                          {cls.assignedClass}
+                          {dupCount > 1 && firstName ? ` · ${firstName}` : ''}
+                        </span>
+                        {clsStatus.removedCount > 0 && (
+                          <span
+                            className={`text-[10px] font-normal ${
+                              isSelected
+                                ? 'text-zinc-300 dark:text-zinc-600'
+                                : 'text-zinc-400 dark:text-zinc-500'
+                            }`}
+                          >
+                            {clsStatus.removedCount} hidden
+                          </span>
+                        )}
+                      </button>
                     );
                   })}
                 </div>
               </div>
-            )}
-          </div>
-        </div>
+
+              {/* Selected Class Subject Workspace */}
+              {selectedSubjectClass && (
+                <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/60 dark:bg-zinc-950/30 p-4 sm:p-5 space-y-5">
+                  {/* Quiet Class Context Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-zinc-200/70 dark:border-zinc-800/70">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        {selectedSubjectClass.assignedClass}
+                      </span>
+                      <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                      <span className="text-zinc-500 dark:text-zinc-400">
+                        {selectedClassSubjectStatus.level}
+                      </span>
+                      {selectedSubjectClass.name && !isPlaceholderTeacherName(selectedSubjectClass.name) && (
+                        <>
+                          <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                          <span className="text-zinc-500 dark:text-zinc-400">
+                            {selectedSubjectClass.name}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {selectedClassSubjectStatus.activeSubjects.length} active
+                      {selectedClassSubjectStatus.removedCount > 0
+                        ? ` · ${selectedClassSubjectStatus.removedCount} removed`
+                        : ''}
+                    </div>
+                  </div>
+
+                  {/* Active Subjects for Selected Class */}
+                  <div className="space-y-2.5">
+                    <span className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Active subjects in {selectedSubjectClass.assignedClass}
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {selectedClassSubjectStatus.activeSubjects.map((sub) => {
+                        const subKeyUpper = String(sub.key || '').trim().toUpperCase();
+                        const isConfirming = confirmRemoveKey === subKeyUpper;
+                        const isBusy = updatingSubjectKey === subKeyUpper;
+                        const isLastSubject = selectedClassSubjectStatus.activeSubjects.length <= 1;
+                        return (
+                          <div
+                            key={sub.key}
+                            className={`rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                              isConfirming
+                                ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-300/90 dark:border-rose-800/80'
+                                : 'bg-white dark:bg-zinc-900/70 border-zinc-200/90 dark:border-zinc-800'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100 truncate">
+                                {sub.name}
+                              </p>
+                              {isConfirming && (
+                                <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">
+                                  Remove from {selectedSubjectClass.assignedClass}?
+                                </p>
+                              )}
+                            </div>
+
+                            {isConfirming ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    setUpdatingSubjectKey(subKeyUpper);
+                                    const ok = await onToggleClassSubject?.(selectedSubjectClass, sub, true);
+                                    if (ok) {
+                                      setMatrixSelection((prev) => {
+                                        const currentList = prev[selectedSubjectClass.uid];
+                                        if (!Array.isArray(currentList)) return prev;
+                                        return {
+                                          ...prev,
+                                          [selectedSubjectClass.uid]: currentList.filter(
+                                            (k) => String(k || '').trim().toUpperCase() !== subKeyUpper
+                                          ),
+                                        };
+                                      });
+                                    }
+                                    setUpdatingSubjectKey('');
+                                    setConfirmRemoveKey('');
+                                  }}
+                                  className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors disabled:opacity-50"
+                                >
+                                  {isBusy ? 'Removing...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setConfirmRemoveKey('')}
+                                  className="px-2 py-1 rounded-md text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={Boolean(updatingSubjectKey) || isLastSubject}
+                                onClick={() => setConfirmRemoveKey(subKeyUpper)}
+                                title={
+                                  isLastSubject
+                                    ? 'At least one subject must remain active'
+                                    : `Remove ${sub.name} from ${selectedSubjectClass.assignedClass}`
+                                }
+                                className="shrink-0 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-950/30 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Removed / Not Offered Subjects for Selected Class */}
+                  {selectedClassSubjectStatus.inactiveSubjects.length > 0 && (
+                    <div className="pt-4 border-t border-zinc-200/70 dark:border-zinc-800/70 space-y-2.5">
+                      <span className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Removed or not offered in {selectedSubjectClass.assignedClass}
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {selectedClassSubjectStatus.inactiveSubjects.map((sub) => {
+                          const subKeyUpper = String(sub.key || '').trim().toUpperCase();
+                          const isBusy = updatingSubjectKey === subKeyUpper;
+                          return (
+                            <div
+                              key={sub.key}
+                              className="rounded-lg border border-dashed border-zinc-200 dark:border-zinc-800 bg-white/50 dark:bg-zinc-900/20 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span
+                                  className={`text-[13px] truncate ${
+                                    sub.isRemoved
+                                      ? 'text-zinc-400 dark:text-zinc-500 line-through'
+                                      : 'text-zinc-500 dark:text-zinc-400'
+                                  }`}
+                                >
+                                  {sub.name}
+                                </span>
+                                <span className="shrink-0 text-[10px] text-zinc-400 dark:text-zinc-500">
+                                  {sub.isRemoved ? 'Removed' : 'Optional'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(updatingSubjectKey)}
+                                onClick={async () => {
+                                  setUpdatingSubjectKey(subKeyUpper);
+                                  await onToggleClassSubject?.(selectedSubjectClass, sub, false);
+                                  setUpdatingSubjectKey('');
+                                }}
+                                className="shrink-0 px-2.5 py-1 rounded-md border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-900 hover:text-white hover:border-zinc-900 dark:hover:bg-zinc-100 dark:hover:text-zinc-900 dark:hover:border-zinc-100 transition-colors disabled:opacity-40"
+                              >
+                                {isBusy ? 'Saving...' : (sub.isRemoved ? 'Restore' : 'Add')}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

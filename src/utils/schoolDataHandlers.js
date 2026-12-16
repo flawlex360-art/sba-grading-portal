@@ -14,6 +14,7 @@ import {
   DEFAULT_PRIMARY_SUBJECT_MAP,
   DEFAULT_JHS_SUBJECT_MAP,
   getDefaultSubjectMapForLevel,
+  getDefaultSubjectsListForLevel,
   getInstitutionDisabledSubjectKeys,
   filterActiveSubjectsForLevel,
   isJhsClass,
@@ -283,6 +284,292 @@ export function resolveActiveTeacherSubjects({
     subjectsList: fullClassSubjects.map((s) => s.name),
     teacherSubjects: fullClassSubjects,
     gradebookSubjects,
+  };
+}
+
+/**
+ * Compares class labels in natural order (e.g. BS. 1, BS. 1A, BS. 1B, BS. 2 ... BS. 9).
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+export function compareClassNames(a = '', b = '') {
+  const cleanA = String(a || '').trim();
+  const cleanB = String(b || '').trim();
+  const matchA = cleanA.match(/(\d+)\s*([A-Z]*)/i);
+  const matchB = cleanB.match(/(\d+)\s*([A-Z]*)/i);
+  if (matchA && matchB) {
+    const numDiff = Number(matchA[1]) - Number(matchB[1]);
+    if (numDiff !== 0) return numDiff;
+    const streamA = (matchA[2] || '').toUpperCase();
+    const streamB = (matchB[2] || '').toUpperCase();
+    if (streamA !== streamB) return streamA.localeCompare(streamB);
+  }
+  return cleanA.localeCompare(cleanB, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * Separates and naturally sorts Primary and JHS class teacher records for class-by-class subject management.
+ * Excludes dedicated Subject Teachers, admins, and KG classes.
+ * @param {Array<object>} teachers
+ * @returns {{ primaryClasses: Array<object>, jhsClasses: Array<object> }}
+ */
+export function groupAndSortClassesByLevel(teachers = []) {
+  const primaryClasses = [];
+  const jhsClasses = [];
+  (Array.isArray(teachers) ? teachers : []).forEach((t) => {
+    if (!t?.uid || t.isAdmin || t.isSeniorSuperUser) return;
+    if (t.role === 'subject_teacher' || !t.assignedClass || t.assignedClass === 'Subject Teacher') return;
+    const clsLevel = resolveSchoolLevel(t.assignedClass, t.level);
+    if (clsLevel === SCHOOL_LEVELS.PRIMARY) {
+      primaryClasses.push(t);
+    } else if (clsLevel === SCHOOL_LEVELS.JHS) {
+      jhsClasses.push(t);
+    }
+  });
+  const sorter = (a, b) => {
+    const clsDiff = compareClassNames(a.assignedClass, b.assignedClass);
+    if (clsDiff !== 0) return clsDiff;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  };
+  primaryClasses.sort(sorter);
+  jhsClasses.sort(sorter);
+  return { primaryClasses, jhsClasses };
+}
+
+/**
+ * Computes active and inactive (removed or unadded optional) subjects for a single class,
+ * strictly aligned with `buildTeacherSubjectInfo` and curriculum exclusions (no OWOP, no BS. 1-3 Computing).
+ * @param {object|null|undefined} classTeacher
+ * @param {object|null|undefined} institution
+ * @returns {{ level: string, activeSubjects: Array<{name: string, key: string}>, inactiveSubjects: Array<{name: string, key: string, isRemoved: boolean, isOptionalElective: boolean}>, removedCount: number }}
+ */
+export function getClassSubjectStatus(classTeacher, institution = null) {
+  if (!classTeacher) {
+    return { level: SCHOOL_LEVELS.PRIMARY, activeSubjects: [], inactiveSubjects: [], removedCount: 0 };
+  }
+  const level = resolveSchoolLevel(classTeacher.assignedClass, classTeacher.level);
+  const institutionDisabledSet = new Set(getInstitutionDisabledSubjectKeys(institution));
+  const classExcludedSet = new Set(
+    (Array.isArray(classTeacher.excludedSubjects) ? classTeacher.excludedSubjects : [])
+      .map((k) => String(k || '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  const curriculumCatalog = getDefaultSubjectsListForLevel(level, classTeacher.assignedClass, []);
+  const catalogByKey = new Map();
+  curriculumCatalog.forEach((sub) => {
+    const upperKey = String(sub?.key || '').trim().toUpperCase();
+    if (upperKey && !catalogByKey.has(upperKey)) {
+      catalogByKey.set(upperKey, { name: String(sub.name || upperKey).trim(), key: sub.key });
+    }
+  });
+  filterActiveSubjectsForLevel(classTeacher.subjects, level, classTeacher.assignedClass, []).forEach((sub) => {
+    const upperKey = String(sub?.key || '').trim().toUpperCase();
+    if (upperKey && !catalogByKey.has(upperKey)) {
+      catalogByKey.set(upperKey, { name: String(sub.name || upperKey).trim(), key: sub.key });
+    }
+  });
+
+  const resolvedInfo = buildTeacherSubjectInfo(classTeacher, null, institution);
+  const activeKeySet = new Set(
+    resolvedInfo.teacherSubjects.map((s) => String(s?.key || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  const activeSubjects = [];
+  const inactiveSubjects = [];
+
+  catalogByKey.forEach((sub, upperKey) => {
+    if (activeKeySet.has(upperKey)) {
+      activeSubjects.push(sub);
+    } else {
+      const isOptionalElective =
+        (upperKey === 'FRENCH' || upperKey === 'ARABIC') &&
+        !classExcludedSet.has(upperKey) &&
+        !institutionDisabledSet.has(upperKey);
+      inactiveSubjects.push({
+        ...sub,
+        isRemoved: !isOptionalElective,
+        isOptionalElective,
+      });
+    }
+  });
+
+  // Explicitly removed subjects come first; unadded optional electives (French/Arabic) follow neatly
+  inactiveSubjects.sort((a, b) => Number(b.isRemoved) - Number(a.isRemoved));
+
+  return {
+    level,
+    activeSubjects,
+    inactiveSubjects,
+    removedCount: inactiveSubjects.filter((s) => s.isRemoved).length,
+  };
+}
+
+/**
+ * Builds the exact Firestore patch plan to remove or restore/add a subject for ONE specific class.
+ * - Removing updates only that class's `subjects` & `excludedSubjects` and cleans up any Subject Teacher
+ *   `classAllocations[targetClass.uid]` entries pointing to that class/subject.
+ * - Restoring restores the subject ONLY for that class. If the subject was previously disabled school-wide
+ *   in `institution.disabledSubjects`, it migrates that key to `excludedSubjects` on other affected classes
+ *   so restoring for one class never unexpectedly turns it back on for other classes.
+ * @param {object} params
+ * @returns {{ targetUid?: string, targetPatch?: object, institutionNextDisabled?: string[]|null, otherTeacherPatches?: Array<{uid: string, patch: object}>, error: string|null }}
+ */
+export function computeClassSubjectTogglePlan({
+  targetClass,
+  subjectObj,
+  shouldRemove,
+  teachers = [],
+  institution = null,
+}) {
+  if (!targetClass?.uid || !subjectObj?.key) {
+    return { error: 'No active class or subject selected.' };
+  }
+
+  const targetKey = String(subjectObj.key).trim().toUpperCase();
+  const status = getClassSubjectStatus(targetClass, institution);
+  const curriculumCatalog = getDefaultSubjectsListForLevel(status.level, targetClass.assignedClass, []);
+  const existingExcluded = [
+    ...new Set(
+      (Array.isArray(targetClass.excludedSubjects) ? targetClass.excludedSubjects : [])
+        .map((k) => String(k || '').trim().toUpperCase())
+        .filter(Boolean)
+    ),
+  ];
+
+  if (shouldRemove) {
+    const nextSubjects = status.activeSubjects.filter(
+      (s) => String(s?.key || '').trim().toUpperCase() !== targetKey
+    );
+    if (nextSubjects.length === 0) {
+      return { error: 'At least one subject must remain active for this class.' };
+    }
+
+    const nextExcluded = [...new Set([...existingExcluded, targetKey])];
+    const targetPatch = {
+      subjects: nextSubjects,
+      excludedSubjects: nextExcluded,
+    };
+    const otherTeacherPatches = [];
+
+    (Array.isArray(teachers) ? teachers : []).forEach((holder) => {
+      if (!holder?.uid || !holder.classAllocations?.[targetClass.uid]) return;
+      const entry = holder.classAllocations[targetClass.uid];
+      if (
+        !entry ||
+        !Array.isArray(entry.subjects) ||
+        !entry.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)
+      ) {
+        return;
+      }
+
+      const nextAlloc = structuredClone(holder.classAllocations);
+      const nextAllocKeys = structuredClone(holder.allocationKeys || {});
+      const filteredSubs = nextAlloc[targetClass.uid].subjects.filter(
+        (s) => String(s?.key || '').trim().toUpperCase() !== targetKey
+      );
+      if (filteredSubs.length === 0) {
+        delete nextAlloc[targetClass.uid];
+        delete nextAllocKeys[targetClass.uid];
+      } else {
+        nextAlloc[targetClass.uid].subjects = filteredSubs;
+        nextAllocKeys[targetClass.uid] = filteredSubs.map((s) => s.key);
+      }
+
+      if (holder.uid === targetClass.uid) {
+        targetPatch.classAllocations = nextAlloc;
+        targetPatch.allocationKeys = nextAllocKeys;
+      } else {
+        otherTeacherPatches.push({
+          uid: holder.uid,
+          patch: {
+            classAllocations: nextAlloc,
+            allocationKeys: nextAllocKeys,
+          },
+        });
+      }
+    });
+
+    return {
+      targetUid: targetClass.uid,
+      targetPatch,
+      institutionNextDisabled: null,
+      otherTeacherPatches,
+      error: null,
+    };
+  }
+
+  // Restore / Add subject for this class only
+  const matchedSub =
+    curriculumCatalog.find((s) => String(s?.key || '').trim().toUpperCase() === targetKey) || {
+      name: String(subjectObj.name || targetKey).trim(),
+      key: subjectObj.key,
+    };
+  const orderIndex = new Map(
+    curriculumCatalog.map((s, idx) => [String(s?.key || '').trim().toUpperCase(), idx])
+  );
+  const merged = [...status.activeSubjects];
+  if (!merged.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)) {
+    merged.push(matchedSub);
+  }
+  merged.sort((a, b) => {
+    const idxA = orderIndex.has(String(a?.key || '').trim().toUpperCase())
+      ? orderIndex.get(String(a?.key || '').trim().toUpperCase())
+      : 999;
+    const idxB = orderIndex.has(String(b?.key || '').trim().toUpperCase())
+      ? orderIndex.get(String(b?.key || '').trim().toUpperCase())
+      : 999;
+    return idxA - idxB;
+  });
+
+  const nextExcluded = existingExcluded.filter((k) => k !== targetKey);
+  const targetPatch = {
+    subjects: merged,
+    excludedSubjects: nextExcluded,
+  };
+
+  const institutionDisabledKeys = getInstitutionDisabledSubjectKeys(institution);
+  let institutionNextDisabled = null;
+  const otherTeacherPatches = [];
+
+  if (institutionDisabledKeys.includes(targetKey)) {
+    institutionNextDisabled = institutionDisabledKeys.filter((k) => k !== targetKey);
+    (Array.isArray(teachers) ? teachers : []).forEach((other) => {
+      if (!other?.uid || other.uid === targetClass.uid || other.isAdmin || other.isSeniorSuperUser) return;
+      if (other.role === 'subject_teacher' || !other.assignedClass || other.assignedClass === 'Subject Teacher') return;
+      const otherLevel = resolveSchoolLevel(other.assignedClass, other.level);
+      if (otherLevel === SCHOOL_LEVELS.KG) return;
+      const otherCurriculum = getDefaultSubjectsListForLevel(otherLevel, other.assignedClass, []);
+      if (!otherCurriculum.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)) return;
+
+      const otherExcluded = [
+        ...new Set([
+          ...(Array.isArray(other.excludedSubjects)
+            ? other.excludedSubjects.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+            : []),
+          targetKey,
+        ]),
+      ];
+      const otherPatch = { excludedSubjects: otherExcluded };
+      if (
+        Array.isArray(other.subjects) &&
+        other.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)
+      ) {
+        otherPatch.subjects = other.subjects.filter(
+          (s) => String(s?.key || '').trim().toUpperCase() !== targetKey
+        );
+      }
+      otherTeacherPatches.push({ uid: other.uid, patch: otherPatch });
+    });
+  }
+
+  return {
+    targetUid: targetClass.uid,
+    targetPatch,
+    institutionNextDisabled,
+    otherTeacherPatches,
+    error: null,
   };
 }
 
