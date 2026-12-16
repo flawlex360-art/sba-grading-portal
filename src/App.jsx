@@ -136,6 +136,7 @@ export default function App() {
     classOwnerProfile,
     activeClassEntry,
     metadata,
+    institution,
     isSubjectTeacherMode,
   });
   const isKgMode = currentSchoolLevel === SCHOOL_LEVELS.KG;

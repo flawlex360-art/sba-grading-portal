@@ -15,6 +15,7 @@ import {
   JHS_SUBJECTS_LIST,
   resolveSchoolLevel,
   filterActiveSubjectsForLevel,
+  getInstitutionDisabledSubjectKeys,
   getKgIndicatorsForArea,
   deriveKgAreaRatingFromIndicators,
 } from '../constants/curriculum';
@@ -442,6 +443,8 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
 
   const archiveTermData = async (instId, academicYear, termToArchive) => {
     try {
+      const targetInst = institutions.find((item) => item.id === instId) || null;
+      const disabledKeys = getInstitutionDisabledSubjectKeys(targetInst);
       const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", instId));
       const snapTeachers = await getDocs(qTeachers);
       
@@ -463,7 +466,8 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
             const activeSubList = filterActiveSubjectsForLevel(
               tData.subjects || sData.subList || [],
               archivedLevel,
-              archivedClassName
+              archivedClassName,
+              disabledKeys
             );
             archivePromises.push(
               setDoc(doc(db, "archives", archiveId), {

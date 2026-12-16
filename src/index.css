@@ -81,7 +81,11 @@
 /* Print Layout Optimization */
 @media print {
   @page {
-    margin: 8mm 10mm;
+    margin: 6mm 8mm;
+  }
+
+  html {
+    font-size: 100% !important;
   }
 
   body {
@@ -116,6 +120,7 @@
     margin: 0 !important;
     padding: 0 !important;
     page-break-after: always !important;
+    break-after: page !important;
     display: block !important;
     position: relative !important;
   }
@@ -126,17 +131,25 @@
     box-sizing: border-box !important;
   }
 
-  /* Adapt each of the 2 report card pages gracefully to BOTH US Letter and A4 height */
+  /* Flow naturally in print (no 95vh / justify-between stretching) so Android Chrome
+     Save-as-PDF never kicks Page 1 signatures onto the next page on Letter or A4 */
   .report-page-section {
-    min-height: 95vh !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: space-between !important;
+    min-height: 0 !important;
+    height: auto !important;
+    display: block !important;
     box-sizing: border-box !important;
     border: none !important;
     box-shadow: none !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+
+  .report-page-section > * + * {
+    margin-top: 8px !important;
+  }
+
+  .report-page-section.report-page-2 > * + * {
+    margin-top: 6px !important;
   }
 
   .report-card-table {
@@ -159,6 +172,7 @@
 
   .print-page:last-child {
     page-break-after: avoid !important;
+    break-after: avoid !important;
   }
 
   .print-page-break {

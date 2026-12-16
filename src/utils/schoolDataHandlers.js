@@ -14,6 +14,7 @@ import {
   DEFAULT_PRIMARY_SUBJECT_MAP,
   DEFAULT_JHS_SUBJECT_MAP,
   getDefaultSubjectMapForLevel,
+  getInstitutionDisabledSubjectKeys,
   filterActiveSubjectsForLevel,
   isJhsClass,
   resolveSchoolLevel,
@@ -85,15 +86,27 @@ export function normalizeGatewayConfig(rawConfig) {
  * @param {object|null|undefined} teacherProfile
  * @returns {{ subjectMap: object, subjectsList: string[], teacherSubjects: Array<{name: string, key: string}> }}
  */
-export function buildTeacherSubjectInfo(teacherProfile, classMetadata = null) {
+export function buildTeacherSubjectInfo(teacherProfile, classMetadata = null, institution = null) {
   const assignedClass =
     teacherProfile?.assignedClass ||
     classMetadata?.classLevel ||
     teacherProfile?.schoolData?.metadata?.classLevel ||
     '';
   const resolvedLevel = resolveSchoolLevel(assignedClass, teacherProfile?.level || classMetadata?.level);
-  const subjects = filterActiveSubjectsForLevel(teacherProfile?.subjects, resolvedLevel, assignedClass);
-  if (Array.isArray(subjects) && subjects.length > 0) {
+  const disabledKeys = [
+    ...getInstitutionDisabledSubjectKeys(institution),
+    ...(Array.isArray(teacherProfile?.excludedSubjects)
+      ? teacherProfile.excludedSubjects.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+      : []),
+  ];
+  const hasExplicitSubjects = Array.isArray(teacherProfile?.subjects) && teacherProfile.subjects.length > 0;
+  const subjects = filterActiveSubjectsForLevel(
+    teacherProfile?.subjects,
+    resolvedLevel,
+    assignedClass,
+    disabledKeys
+  );
+  if (hasExplicitSubjects && subjects.length > 0) {
     const subjectMap = {};
     subjects.forEach((sub) => {
       subjectMap[sub.name] = sub.key;
@@ -106,7 +119,7 @@ export function buildTeacherSubjectInfo(teacherProfile, classMetadata = null) {
     };
   }
 
-  const fallback = getDefaultSubjectMapForLevel(resolvedLevel, assignedClass);
+  const fallback = getDefaultSubjectMapForLevel(resolvedLevel, assignedClass, disabledKeys);
 
   return {
     level: resolvedLevel,
@@ -197,6 +210,7 @@ export function resolveActiveTeacherSubjects({
   classOwnerProfile = null,
   activeClassEntry = null,
   metadata = null,
+  institution = null,
   isSubjectTeacherMode = false,
 } = {}) {
   const ownerProf = classOwnerProfile || userProfile;
@@ -210,28 +224,39 @@ export function resolveActiveTeacherSubjects({
     effectiveClassName,
     ownerProf?.level || metadata?.level
   );
+  const disabledKeys = [
+    ...getInstitutionDisabledSubjectKeys(institution),
+    ...(Array.isArray(ownerProf?.excludedSubjects)
+      ? ownerProf.excludedSubjects.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+      : []),
+  ];
+  const ownerHasExplicitSubjects =
+    Array.isArray(ownerProf?.subjects) && ownerProf.subjects.length > 0;
   let fullClassSubjects = [];
 
   const filteredOwnerSubjects = filterActiveSubjectsForLevel(
     ownerProf?.subjects,
     resolvedLevel,
-    effectiveClassName
+    effectiveClassName,
+    disabledKeys
   );
-  if (filteredOwnerSubjects.length > 0) {
+  if (ownerHasExplicitSubjects && filteredOwnerSubjects.length > 0) {
     fullClassSubjects = [...filteredOwnerSubjects];
   } else {
-    const fallbackMap = getDefaultSubjectMapForLevel(resolvedLevel, effectiveClassName);
+    const fallbackMap = getDefaultSubjectMapForLevel(resolvedLevel, effectiveClassName, disabledKeys);
     fullClassSubjects = Object.entries(fallbackMap).map(([name, key]) => ({
       name,
       key,
     }));
   }
 
-  // Ensure any allocated subjects (e.g. French or Arabic) for the active class are included in fullClassSubjects
+  // Ensure any active (non-disabled, non-excluded) allocated subjects (e.g. French or Arabic)
+  // for the active class are included in fullClassSubjects
   const cleanedAllocSubjects = filterActiveSubjectsForLevel(
     activeClassEntry?.allocatedSubjects,
     resolvedLevel,
-    effectiveClassName
+    effectiveClassName,
+    disabledKeys
   );
   if (cleanedAllocSubjects.length > 0) {
     cleanedAllocSubjects.forEach((allocSub) => {

@@ -20,9 +20,12 @@ import { computeClassResults } from '../utils/calculations';
 import {
   SCHOOL_LEVELS,
   ALL_CLASSES_LIST,
+  KG_LEARNING_AREAS,
+  PRIMARY_SUBJECTS_LIST,
   JHS_SUBJECTS_LIST,
   isJhsClass,
   resolveSchoolLevel,
+  getInstitutionDisabledSubjectKeys,
   filterActiveSubjectsForLevel,
   getDefaultSubjectsListForLevel,
   getInitialSelectedSubjectKeysForLevel,
@@ -138,6 +141,95 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
     } catch (err) {
       console.error("Failed to save school term settings:", err);
       toast.error("Failed to save school term settings. Please try again.");
+      return false;
+    }
+  };
+
+  const handleToggleSchoolSubject = async (subjectObj, shouldDisable) => {
+    if (!institution?.id || !subjectObj?.key) {
+      toast.error("No active school or subject selected.");
+      return false;
+    }
+
+    const targetKey = String(subjectObj.key).trim().toUpperCase();
+    const targetName = String(subjectObj.name || targetKey).trim();
+    const existingDisabled = getInstitutionDisabledSubjectKeys(institution);
+    const nextDisabled = shouldDisable
+      ? [...new Set([...existingDisabled, targetKey])]
+      : existingDisabled.filter((k) => k !== targetKey);
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, "institutions", institution.id),
+        { disabledSubjects: nextDisabled },
+        { merge: true }
+      );
+
+      const isOptionalElective = targetKey === 'FRENCH' || targetKey === 'ARABIC';
+
+      teachers.forEach((t) => {
+        if (!t?.uid || t.isAdmin || t.isSeniorSuperUser) return;
+        const isFormMaster = t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher';
+        const patch = {};
+
+        if (shouldDisable) {
+          if (Array.isArray(t.subjects) && t.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)) {
+            patch.subjects = t.subjects.filter((s) => String(s?.key || '').trim().toUpperCase() !== targetKey);
+          }
+          if (t.classAllocations && typeof t.classAllocations === 'object') {
+            let allocChanged = false;
+            const nextAlloc = structuredClone(t.classAllocations);
+            const nextAllocKeys = structuredClone(t.allocationKeys || {});
+            Object.entries(nextAlloc).forEach(([cUid, entry]) => {
+              if (entry && Array.isArray(entry.subjects) && entry.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)) {
+                allocChanged = true;
+                entry.subjects = entry.subjects.filter((s) => String(s?.key || '').trim().toUpperCase() !== targetKey);
+                if (entry.subjects.length === 0) {
+                  delete nextAlloc[cUid];
+                  delete nextAllocKeys[cUid];
+                } else {
+                  nextAllocKeys[cUid] = entry.subjects.map((s) => s.key);
+                }
+              }
+            });
+            if (allocChanged) {
+              patch.classAllocations = nextAlloc;
+              patch.allocationKeys = nextAllocKeys;
+            }
+          }
+        } else if (isFormMaster && !isOptionalElective) {
+          const clsLevel = resolveSchoolLevel(t.assignedClass, t.level);
+          const allowedForClass = getDefaultSubjectsListForLevel(clsLevel, t.assignedClass, nextDisabled);
+          const matchedSub = allowedForClass.find((s) => String(s.key || '').trim().toUpperCase() === targetKey);
+          if (
+            matchedSub &&
+            Array.isArray(t.subjects) &&
+            t.subjects.length > 0 &&
+            !t.subjects.some((s) => String(s?.key || '').trim().toUpperCase() === targetKey)
+          ) {
+            patch.subjects = [...t.subjects, matchedSub];
+          }
+        }
+
+        if (Object.keys(patch).length > 0) {
+          batch.update(doc(db, "teachers", t.uid), patch);
+        }
+      });
+
+      await batch.commit();
+      handlePackageSaved({ disabledSubjects: nextDisabled });
+      await fetchTeachersList();
+
+      toast.success(
+        shouldDisable
+          ? `"${targetName}" removed from all classes, teacher portals, and report cards (even if marks were entered).`
+          : `"${targetName}" restored to your school's available subjects.`
+      );
+      return true;
+    } catch (err) {
+      console.error("Failed updating school subjects:", err);
+      toast.error(`Failed to ${shouldDisable ? 'remove' : 'restore'} "${targetName}". Please try again.`);
       return false;
     }
   };
@@ -461,6 +553,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               fetchTeachersList={fetchTeachersList}
               fetching={teachersLoading}
               institution={institution}
+              onToggleSchoolSubject={handleToggleSchoolSubject}
               initialTeacherId={editingSubjectTeacherId}
               clearInitialTeacherId={() => setEditingSubjectTeacherId('')}
             />
@@ -468,6 +561,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           {adminTab === 'overview' && (
             <AdminOverviewTab
               teachers={teachers.filter(t => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher')}
+              institution={institution}
             />
           )}
           {adminTab === 'reports' && (
@@ -531,6 +625,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
 
 
 function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onOpenSubjectManagement }) {
+  const disabledSubjectKeys = getInstitutionDisabledSubjectKeys(institution);
   const [termDaysOpen, setTermDaysOpen] = useState(() =>
     String(Number(institution?.timesOpen) > 0 ? Math.round(Number(institution.timesOpen)) : DEFAULT_TIMES_OPEN)
   );
@@ -674,8 +769,8 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
     setEditName(isPlaceholderTeacherName(teacher.name) ? '' : (teacher.name || ''));
     setEditClass(teacherClass);
     setEditLevel(resolvedEditLevel);
-    const defaultSubs = getDefaultSubjectsListForLevel(resolvedEditLevel, teacherClass);
-    const cleanedExistingSubs = filterActiveSubjectsForLevel(teacher.subjects, resolvedEditLevel, teacherClass);
+    const defaultSubs = getDefaultSubjectsListForLevel(resolvedEditLevel, teacherClass, disabledSubjectKeys);
+    const cleanedExistingSubs = filterActiveSubjectsForLevel(teacher.subjects, resolvedEditLevel, teacherClass, disabledSubjectKeys);
     const activeSubjects = cleanedExistingSubs.length > 0 ? cleanedExistingSubs : (
       resolvedEditLevel === SCHOOL_LEVELS.JHS
         ? defaultSubs.filter(s => s.key !== 'FRENCH' && s.key !== 'ARABIC')
@@ -744,10 +839,14 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         );
       }
 
-      // 2. Update teachers/{uid} doc
+      // 2. Update teachers/{uid} doc (and track explicitly unticked subjects so stale allocations cannot re-inject them)
       const resolvedEditLevel = resolveSchoolLevel(editClass, editLevel);
-      const finalEditSubjects = getDefaultSubjectsListForLevel(resolvedEditLevel, editClass)
-        .filter(s => editSelectedSubjects.includes(s.key));
+      const availableForClass = getDefaultSubjectsListForLevel(resolvedEditLevel, editClass, disabledSubjectKeys);
+      const finalEditSubjects = availableForClass.filter(s => editSelectedSubjects.includes(s.key));
+      const excludedForClass = availableForClass
+        .filter(s => !editSelectedSubjects.includes(s.key))
+        .map(s => String(s.key || '').trim().toUpperCase())
+        .filter(Boolean);
 
       const teacherDocRef = doc(db, "teachers", selectedTeacher.uid);
       await setDoc(teacherDocRef, {
@@ -755,6 +854,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         assignedClass: editClass,
         level: resolvedEditLevel,
         subjects: finalEditSubjects,
+        excludedSubjects: excludedForClass,
         ...(trimmedNewPass ? { authPass: trimmedNewPass } : {})
       }, { merge: true });
 
@@ -791,17 +891,40 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         await setDoc(schoolDocRef, updatedSchoolData);
       }
 
-      // 4. If class name changed, sync className inside any subject teachers' classAllocations pointing to this Form Master
-      if (selectedTeacher.assignedClass !== editClass) {
-        const holders = teachers.filter(other => other.classAllocations?.[selectedTeacher.uid]);
-        for (const holder of holders) {
-          const nextAlloc = structuredClone(holder.classAllocations || {});
-          if (nextAlloc[selectedTeacher.uid]) {
-            nextAlloc[selectedTeacher.uid].className = editClass;
-            await updateDoc(doc(db, "teachers", holder.uid), {
-              classAllocations: nextAlloc
-            }).catch(() => {});
+      // 4. Sync class name changes AND remove any unticked subjects from Subject Teachers' classAllocations pointing to this class
+      const keptSubjectKeySet = new Set(finalEditSubjects.map((s) => String(s.key || '').trim().toUpperCase()));
+      const holders = teachers.filter((other) => other.classAllocations?.[selectedTeacher.uid]);
+      for (const holder of holders) {
+        const nextAlloc = structuredClone(holder.classAllocations || {});
+        const nextAllocKeys = structuredClone(holder.allocationKeys || {});
+        const entry = nextAlloc[selectedTeacher.uid];
+        if (!entry) continue;
+
+        let changed = false;
+        if (entry.className !== editClass) {
+          entry.className = editClass;
+          changed = true;
+        }
+        if (Array.isArray(entry.subjects)) {
+          const filteredSubs = entry.subjects.filter((s) =>
+            keptSubjectKeySet.has(String(s?.key || '').trim().toUpperCase())
+          );
+          if (filteredSubs.length !== entry.subjects.length) {
+            changed = true;
+            if (filteredSubs.length === 0) {
+              delete nextAlloc[selectedTeacher.uid];
+              delete nextAllocKeys[selectedTeacher.uid];
+            } else {
+              entry.subjects = filteredSubs;
+              nextAllocKeys[selectedTeacher.uid] = filteredSubs.map((s) => s.key);
+            }
           }
+        }
+        if (changed) {
+          await updateDoc(doc(db, "teachers", holder.uid), {
+            classAllocations: nextAlloc,
+            allocationKeys: nextAllocKeys,
+          }).catch(() => {});
         }
       }
 
@@ -925,7 +1048,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
       
       // 2. Create the teacher profile document in Firestore 'teachers'
       const resolvedLevel = resolveSchoolLevel(assignedClass, level);
-      const finalSubjects = getDefaultSubjectsListForLevel(resolvedLevel, assignedClass)
+      const finalSubjects = getDefaultSubjectsListForLevel(resolvedLevel, assignedClass, disabledSubjectKeys)
         .filter(s => selectedSubjects.includes(s.key));
 
       const teacherDocRef = doc(db, "teachers", teacherUid);
@@ -1126,7 +1249,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                       setAssignedClass(newClass);
                       const calculatedLevel = resolveSchoolLevel(newClass);
                       setLevel(calculatedLevel);
-                      setSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel, newClass));
+                      setSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel, newClass, disabledSubjectKeys));
                     }}
                     className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-ink"
                   >
@@ -1218,7 +1341,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                   <button
                     type="button"
                     onClick={() => {
-                      const activeList = getDefaultSubjectsListForLevel(level, assignedClass);
+                      const activeList = getDefaultSubjectsListForLevel(level, assignedClass, disabledSubjectKeys);
                       if (selectedSubjects.length === activeList.length) {
                         setSelectedSubjects([]);
                       } else {
@@ -1227,12 +1350,12 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                     }}
                     className="text-[10px] text-emerald-ink dark:text-emerald-400 hover:underline"
                   >
-                    {selectedSubjects.length === getDefaultSubjectsListForLevel(level, assignedClass).length ? 'Deselect All' : 'Select All'}
+                    {selectedSubjects.length === getDefaultSubjectsListForLevel(level, assignedClass, disabledSubjectKeys).length ? 'Deselect All' : 'Select All'}
                   </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 bg-zinc-50 dark:bg-[#121214]/50 border border-zinc-200 dark:border-zinc-800/50 rounded-lg p-2.5 max-h-40 overflow-y-auto">
-                  {getDefaultSubjectsListForLevel(level, assignedClass).map(s => {
+                  {getDefaultSubjectsListForLevel(level, assignedClass, disabledSubjectKeys).map(s => {
                     const checked = selectedSubjects.includes(s.key);
                     return (
                       <label key={s.key} className="flex items-center gap-2 cursor-pointer text-[11px] text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white font-medium select-none">
@@ -1426,7 +1549,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                         setEditClass(newClass);
                         const calculatedLevel = resolveSchoolLevel(newClass);
                         setEditLevel(calculatedLevel);
-                        setEditSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel, newClass));
+                        setEditSelectedSubjects(getInitialSelectedSubjectKeysForLevel(calculatedLevel, newClass, disabledSubjectKeys));
                       }}
                       className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-ink"
                     >
@@ -1512,7 +1635,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                     <button
                       type="button"
                       onClick={() => {
-                        const activeList = getDefaultSubjectsListForLevel(editLevel, editClass);
+                        const activeList = getDefaultSubjectsListForLevel(editLevel, editClass, disabledSubjectKeys);
                         if (editSelectedSubjects.length === activeList.length) {
                           setEditSelectedSubjects([]);
                         } else {
@@ -1521,12 +1644,12 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                       }}
                       className="text-[10px] text-emerald-ink dark:text-emerald-400 hover:underline"
                     >
-                      {editSelectedSubjects.length === getDefaultSubjectsListForLevel(editLevel, editClass).length ? 'Deselect All' : 'Select All'}
+                      {editSelectedSubjects.length === getDefaultSubjectsListForLevel(editLevel, editClass, disabledSubjectKeys).length ? 'Deselect All' : 'Select All'}
                     </button>
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5 bg-zinc-50 dark:bg-[#121214]/50 border border-zinc-200 dark:border-zinc-800/50 rounded-lg p-2 max-h-32 overflow-y-auto">
-                    {getDefaultSubjectsListForLevel(editLevel, editClass).map(s => {
+                    {getDefaultSubjectsListForLevel(editLevel, editClass, disabledSubjectKeys).map(s => {
                       const checked = editSelectedSubjects.includes(s.key);
                       return (
                         <label key={s.key} className="flex items-center gap-2 cursor-pointer text-[10px] text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white font-medium select-none">
@@ -1592,8 +1715,42 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 // Sub-components for Admin Tabs
 // -------------------------------------------------------------
 
-function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, institution, initialTeacherId, clearInitialTeacherId }) {
+function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, institution, onToggleSchoolSubject, initialTeacherId, clearInitialTeacherId }) {
   const [mode, setMode] = useState('existing'); // 'existing' | 'new'
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState('');
+  const [updatingSubjectKey, setUpdatingSubjectKey] = useState('');
+  const disabledSubjectKeys = getInstitutionDisabledSubjectKeys(institution);
+  const disabledKeySet = new Set(disabledSubjectKeys);
+  const activeJhsSubjects = JHS_SUBJECTS_LIST.filter((s) => !disabledKeySet.has(s.key.toUpperCase()));
+
+  // Build deduplicated list of all subjects used across this school's classes + disabled subjects
+  const schoolSubjectsCatalog = (() => {
+    const byKey = new Map();
+    const addSub = (sub) => {
+      const k = String(sub?.key || '').trim().toUpperCase();
+      if (!k || k === 'OWOP') return;
+      if (!byKey.has(k)) {
+        byKey.set(k, { name: String(sub?.name || k).trim(), key: k });
+      }
+    };
+    teachers.forEach((t) => {
+      if (t.role === 'subject_teacher' || t.assignedClass === 'Subject Teacher') return;
+      const clsLevel = resolveSchoolLevel(t.assignedClass, t.level);
+      if (clsLevel === SCHOOL_LEVELS.KG) return;
+      const clsSubs = Array.isArray(t.subjects) && t.subjects.length > 0
+        ? filterActiveSubjectsForLevel(t.subjects, clsLevel, t.assignedClass)
+        : getDefaultSubjectsListForLevel(clsLevel, t.assignedClass);
+      clsSubs.forEach(addSub);
+    });
+    // Ensure any disabled subject stays visible so the Headteacher can restore it later
+    [...JHS_SUBJECTS_LIST, ...PRIMARY_SUBJECTS_LIST, ...KG_LEARNING_AREAS].forEach((sub) => {
+      if (disabledKeySet.has(sub.key.toUpperCase())) addSub(sub);
+    });
+    return Array.from(byKey.values());
+  })();
+
+  const activeSchoolSubjects = schoolSubjectsCatalog.filter((s) => !disabledKeySet.has(s.key));
+  const removedSchoolSubjects = schoolSubjectsCatalog.filter((s) => disabledKeySet.has(s.key));
   const [selectedTeacherUid, setSelectedTeacherUid] = useState('');
   const [teacherRoleType, setTeacherRoleType] = useState('subject_teacher'); // 'subject_teacher' | 'class_teacher'
   const [homeClass, setHomeClass] = useState('BS. 7');
@@ -1873,15 +2030,27 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
           const currentSubs = Array.isArray(formMaster.subjects) && formMaster.subjects.length > 0
             ? [...formMaster.subjects]
             : JHS_SUBJECTS_LIST.filter(s => s.key !== 'FRENCH' && s.key !== 'ARABIC');
+          const currentExcluded = Array.isArray(formMaster.excludedSubjects)
+            ? formMaster.excludedSubjects.map((k) => String(k || '').trim().toUpperCase())
+            : [];
+          let nextExcluded = [...currentExcluded];
           let changed = false;
           allocEntry.subjects.forEach(sub => {
+            const upperKey = String(sub.key || '').trim().toUpperCase();
             if (!currentSubs.some(cs => cs.key === sub.key)) {
               currentSubs.push(sub);
               changed = true;
             }
+            if (nextExcluded.includes(upperKey)) {
+              nextExcluded = nextExcluded.filter((k) => k !== upperKey);
+              changed = true;
+            }
           });
           if (changed) {
-            batch.update(doc(db, "teachers", cUid), { subjects: currentSubs });
+            batch.update(doc(db, "teachers", cUid), {
+              subjects: currentSubs,
+              excludedSubjects: nextExcluded,
+            });
           }
         }
       });
@@ -1971,7 +2140,123 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
   const activeCoverageTermData = selectedCoverageSchoolDoc?.terms?.[activeCoverageTerm] || { students: [], grades: {}, gradeMeta: {} };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
+      {/* School-Wide Subject Removal & Restore Card (Works across ALL classes, even if marks were already entered) */}
+      {institution?.id && schoolSubjectsCatalog.length > 0 && (
+        <div className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+            <div className="flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Remove or Restore School Subjects (All Classes)
+                </h3>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  Removing a subject completely hides it from every teacher&apos;s portal, Gradebook, and Report Cards across the school — even if marks were already entered. (To remove a subject from just one class, edit that class under Class Management.)
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
+                Active Subjects ({activeSchoolSubjects.length})
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {activeSchoolSubjects.map((sub) => {
+                  const isConfirming = confirmRemoveKey === sub.key;
+                  const isBusy = updatingSubjectKey === sub.key;
+                  return (
+                    <div
+                      key={sub.key}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+                        isConfirming
+                          ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-400 dark:border-rose-700 text-rose-800 dark:text-rose-200'
+                          : 'bg-zinc-50 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200'
+                      }`}
+                    >
+                      <span>{sub.name}</span>
+                      <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
+                      {isConfirming ? (
+                        <div className="inline-flex items-center gap-1 ml-1">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setUpdatingSubjectKey(sub.key);
+                              await onToggleSchoolSubject?.(sub, true);
+                              setUpdatingSubjectKey('');
+                              setConfirmRemoveKey('');
+                            }}
+                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
+                          >
+                            {isBusy ? 'Removing...' : 'Confirm Remove'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmRemoveKey('')}
+                            className="px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 text-[10px] font-semibold"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(updatingSubjectKey)}
+                          onClick={() => setConfirmRemoveKey(sub.key)}
+                          title={`Completely remove ${sub.name} from all classes & report cards`}
+                          className="ml-1 p-0.5 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors disabled:opacity-40"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {removedSchoolSubjects.length > 0 && (
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800/80">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-500 mb-2">
+                  Removed Subjects — Hidden Everywhere ({removedSchoolSubjects.length})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {removedSchoolSubjects.map((sub) => {
+                    const isBusy = updatingSubjectKey === sub.key;
+                    return (
+                      <div
+                        key={sub.key}
+                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-100/60 dark:bg-zinc-900/30 text-xs text-zinc-500 dark:text-zinc-400"
+                      >
+                        <span className="line-through font-medium">{sub.name}</span>
+                        <span className="text-[10px] font-mono opacity-60">({sub.key})</span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setUpdatingSubjectKey(sub.key);
+                            await onToggleSchoolSubject?.(sub, false);
+                            setUpdatingSubjectKey('');
+                          }}
+                          className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition-colors disabled:opacity-50"
+                        >
+                          {isBusy ? 'Restoring...' : 'Restore'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Left 6 Columns: Creator & Matrix Allocation Editor */}
       <div className="lg:col-span-6 space-y-4">
         <div className="glass-card p-6 border border-zinc-200 dark:border-zinc-800/80 space-y-5">
@@ -2170,7 +2455,7 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800/60">
-                      {JHS_SUBJECTS_LIST.map(sub => (
+                      {activeJhsSubjects.map(sub => (
                         <tr key={sub.key} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/30 transition-colors">
                           <td className="p-2.5 font-semibold text-zinc-800 dark:text-zinc-200">
                             <div>{sub.name}</div>
@@ -2400,9 +2685,13 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800/60">
-                  {(Array.isArray(selectedCoverageClass.subjects) && selectedCoverageClass.subjects.length > 0
-                    ? selectedCoverageClass.subjects
-                    : JHS_SUBJECTS_LIST.filter(s => s.key !== 'FRENCH' && s.key !== 'ARABIC')
+                  {filterActiveSubjectsForLevel(
+                    Array.isArray(selectedCoverageClass.subjects) && selectedCoverageClass.subjects.length > 0
+                      ? selectedCoverageClass.subjects
+                      : JHS_SUBJECTS_LIST.filter(s => s.key !== 'FRENCH' && s.key !== 'ARABIC'),
+                    SCHOOL_LEVELS.JHS,
+                    selectedCoverageClass.assignedClass,
+                    disabledSubjectKeys
                   ).map(sub => {
                     // Find subject teacher assigned to (selectedCoverageClass.uid, sub.key)
                     const assignedSubTeacher = teachers.find(t =>
@@ -2472,11 +2761,12 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
           )}
         </div>
       </div>
+      </div>
     </div>
   );
 }
 
-function AdminOverviewTab({ teachers }) {
+function AdminOverviewTab({ teachers, institution }) {
   const [classData, setClassData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedClass, setSelectedClass] = useState(null);
@@ -2518,7 +2808,7 @@ function AdminOverviewTab({ teachers }) {
     const termData = selectedClass.schoolData?.terms?.[selectedTerm] || { students: [], grades: {} };
     const termStudents = termData.students || [];
     const termGrades = termData.grades || {};
-    const { level: overviewLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedClass, selectedClass?.schoolData?.metadata);
+    const { level: overviewLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedClass, selectedClass?.schoolData?.metadata, institution);
     const overviewMeta = {
       ...(selectedClass.schoolData?.metadata || {}),
       classLevel: selectedClass.schoolData?.metadata?.classLevel || selectedClass.assignedClass,
@@ -2760,7 +3050,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
   } = useAdminClassRecords();
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
-  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata);
+  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata, institution);
 
   const currentTermData = classData?.terms?.[selectedTerm] || { students: [], grades: {} };
   const currentStudents = currentTermData.students || [];
@@ -2884,7 +3174,7 @@ function AdminParentsSmsTab({ teachers, institution, adminUser, onSmsPackageUpda
   } = useAdminClassRecords();
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
-  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata);
+  const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata, institution);
 
   const currentTermData = classData?.terms?.[selectedTerm] || { students: [], grades: {} };
   const currentStudents = currentTermData.students || [];

@@ -149,44 +149,84 @@ export function resolveSchoolLevel(className = '', explicitLevel = '') {
   return SCHOOL_LEVELS.PRIMARY;
 }
 
-export function getDefaultSubjectsListForLevel(level, className = '') {
-  if (level === SCHOOL_LEVELS.KG) return KG_LEARNING_AREAS;
-  if (level === SCHOOL_LEVELS.PRIMARY) {
-    return filterActiveSubjectsForLevel(PRIMARY_SUBJECTS_LIST, level, className);
-  }
-  return JHS_SUBJECTS_LIST;
+/**
+ * Extracts normalized uppercase subject keys disabled school-wide by the Headteacher.
+ * @param {object|null|undefined} institution
+ * @returns {string[]}
+ */
+export function getInstitutionDisabledSubjectKeys(institution = null) {
+  const raw = institution?.disabledSubjects;
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean))];
 }
 
-export function getDefaultSubjectMapForLevel(level, className = '') {
-  if (level === SCHOOL_LEVELS.KG) return { ...DEFAULT_KG_SUBJECT_MAP };
-  if (level === SCHOOL_LEVELS.JHS) return { ...DEFAULT_JHS_SUBJECT_MAP };
-  return toSubjectMap(getDefaultSubjectsListForLevel(SCHOOL_LEVELS.PRIMARY, className));
+export function getDefaultSubjectsListForLevel(level, className = '', disabledSubjectKeys = []) {
+  if (level === SCHOOL_LEVELS.KG) {
+    return filterActiveSubjectsForLevel(KG_LEARNING_AREAS, level, className, disabledSubjectKeys);
+  }
+  if (level === SCHOOL_LEVELS.PRIMARY) {
+    return filterActiveSubjectsForLevel(PRIMARY_SUBJECTS_LIST, level, className, disabledSubjectKeys);
+  }
+  return filterActiveSubjectsForLevel(JHS_SUBJECTS_LIST, level, className, disabledSubjectKeys);
 }
 
-export function getInitialSelectedSubjectKeysForLevel(level, className = '') {
-  if (level === SCHOOL_LEVELS.KG) return KG_LEARNING_AREAS.map((s) => s.key);
-  if (level === SCHOOL_LEVELS.PRIMARY) {
-    return getDefaultSubjectsListForLevel(SCHOOL_LEVELS.PRIMARY, className).map((s) => s.key);
+export function getDefaultSubjectMapForLevel(level, className = '', disabledSubjectKeys = []) {
+  if (level === SCHOOL_LEVELS.KG) {
+    return toSubjectMap(getDefaultSubjectsListForLevel(SCHOOL_LEVELS.KG, className, disabledSubjectKeys));
   }
-  return JHS_SUBJECTS_LIST.filter((s) => s.key !== 'FRENCH' && s.key !== 'ARABIC').map((s) => s.key);
+  if (level === SCHOOL_LEVELS.JHS) {
+    return toSubjectMap(
+      getDefaultSubjectsListForLevel(SCHOOL_LEVELS.JHS, className, disabledSubjectKeys).filter(
+        (s) => s.key !== 'FRENCH' && s.key !== 'ARABIC'
+      )
+    );
+  }
+  return toSubjectMap(getDefaultSubjectsListForLevel(SCHOOL_LEVELS.PRIMARY, className, disabledSubjectKeys));
+}
+
+export function getInitialSelectedSubjectKeysForLevel(level, className = '', disabledSubjectKeys = []) {
+  if (level === SCHOOL_LEVELS.KG) {
+    return getDefaultSubjectsListForLevel(SCHOOL_LEVELS.KG, className, disabledSubjectKeys).map((s) => s.key);
+  }
+  if (level === SCHOOL_LEVELS.PRIMARY) {
+    return getDefaultSubjectsListForLevel(SCHOOL_LEVELS.PRIMARY, className, disabledSubjectKeys).map((s) => s.key);
+  }
+  return getDefaultSubjectsListForLevel(SCHOOL_LEVELS.JHS, className, disabledSubjectKeys)
+    .filter((s) => s.key !== 'FRENCH' && s.key !== 'ARABIC')
+    .map((s) => s.key);
 }
 
 /**
- * Strips withdrawn / non-applicable subjects for a given school level and class:
+ * Strips withdrawn / non-applicable / school-disabled subjects for a given level and class:
  * - Strips Primary/JHS OWOP ("Our World Our People") while preserving KG OWOP.
  * - Strips Computing (COMPUTING) for Lower Primary (Basic 1, Basic 2, and Basic 3) across all schools.
+ * - Strips any subject key explicitly removed school-wide by the Headteacher (`disabledSubjectKeys`).
  * @param {Array<{name: string, key: string}>} subjects
  * @param {'KG'|'Primary'|'JHS'} level
  * @param {string} [className='']
+ * @param {string[]} [disabledSubjectKeys=[]]
  * @returns {Array<{name: string, key: string}>}
  */
-export function filterActiveSubjectsForLevel(subjects = [], level = SCHOOL_LEVELS.JHS, className = '') {
+export function filterActiveSubjectsForLevel(
+  subjects = [],
+  level = SCHOOL_LEVELS.JHS,
+  className = '',
+  disabledSubjectKeys = []
+) {
   if (!Array.isArray(subjects)) return [];
-  if (level === SCHOOL_LEVELS.KG) return subjects;
-  const excludeComputing = isLowerPrimaryClass(className);
+  const disabledSet = new Set(
+    (Array.isArray(disabledSubjectKeys) ? disabledSubjectKeys : [])
+      .map((k) => String(k || '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+  const excludeComputing = level !== SCHOOL_LEVELS.KG && isLowerPrimaryClass(className);
   return subjects.filter((sub) => {
     const key = String(sub?.key || '').trim().toUpperCase();
     const name = String(sub?.name || '').trim();
+    if (disabledSet.size > 0 && (disabledSet.has(key) || disabledSet.has(name.toUpperCase()))) {
+      return false;
+    }
+    if (level === SCHOOL_LEVELS.KG) return true;
     if (key === 'OWOP' || /our\s+world/i.test(name)) return false;
     if (excludeComputing && (key === 'COMPUTING' || /^computing$/i.test(name))) return false;
     return true;
