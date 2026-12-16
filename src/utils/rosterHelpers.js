@@ -5,6 +5,20 @@
  */
 
 /**
+ * Generate a stable permanent learner identifier (`studentId`) used to match
+ * learners across Term 1, Term 2, Term 3, and academic years even when rosters
+ * re-sort alphabetically and S/N values shift.
+ */
+export function generateStudentId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `stu_${crypto.randomUUID()}`;
+  }
+  const rand = Math.random().toString(36).slice(2, 10);
+  const rand2 = Math.random().toString(36).slice(2, 8);
+  return `stu_${Date.now().toString(36)}_${rand}${rand2}`;
+}
+
+/**
  * Normalize a learner's name for canonical storage and comparison.
  * Collapses repeated spaces and uppercases without altering mid-edit cursor state.
  */
@@ -256,6 +270,7 @@ export function buildRosterCommitPayload({
       .map((row) => {
         const next = {
           ...stripInternalRowFields(row._rawData),
+          studentId: row._rawData?.studentId || row.studentId || generateStudentId(),
           sn: row._origSn,
           name: row.name,
           gender: row.gender,
@@ -298,6 +313,7 @@ export function buildRosterCommitPayload({
     }
     const next = {
       ...stripInternalRowFields(item._rawData),
+      studentId: item._rawData?.studentId || item.studentId || generateStudentId(),
       sn: newSn,
       name: item.name,
       gender: item.gender,

@@ -71,9 +71,9 @@ export const exportYearlyData = async (termData, metadata, teacherSubjects) => {
           const t2 = Number(sg.gw2 ?? sg.test2) || 0;
           const pr = Number(sg.proj ?? sg.projectWork) || 0;
           const ex = Number(sg.exams) || 0;
-          const sba = t1 + gw + t2 + pr;
-          const finalEx = ex / 2;
-          const total = sba + finalEx;
+          const sbaScaled = (t1 + gw + t2 + pr) * 0.5;
+          const finalEx = ex * 0.5;
+          const total = Math.round((sbaScaled + finalEx) * 10) / 10;
 
           row.push(t1, gw, t2, pr, ex, total);
         }

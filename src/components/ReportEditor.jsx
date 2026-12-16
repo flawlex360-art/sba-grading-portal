@@ -247,12 +247,12 @@ export default function ReportEditor({
 
   const handlePrintSingle = () => {
     if (selectedStudent) {
-      onPrintSingle(selectedStudent, printPageMode);
+      onPrintSingle(selectedStudent, printPageMode, promotionMap);
     }
   };
 
   const handlePrintAll = () => {
-    onPrintAll(printPageMode);
+    onPrintAll(printPageMode, promotionMap);
   };
 
   // Filter students based on search query
@@ -475,7 +475,7 @@ export default function ReportEditor({
                           <label className="block text-[10px] text-zinc-500 dark:text-zinc-400">
                             {isKgMode ? 'TRANSITION TO' : 'PROMOTED TO'}
                           </label>
-                          {promotionMap[selectedStudent?.sn] && (
+                          {promotionMap[selectedStudent?.sn] && (isKgMode || promotionMap[selectedStudent?.sn].annualScore !== null) && (
                             <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
                               promotionMap[selectedStudent?.sn].passed 
                                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' 
@@ -483,7 +483,7 @@ export default function ReportEditor({
                             }`}>
                               {isKgMode
                                 ? (promotionMap[selectedStudent?.sn].readinessStatus || 'Ready to Transition')
-                                : `Auto: ${promotionMap[selectedStudent?.sn].annualScore}%`}
+                                : `Auto: ${promotionMap[selectedStudent?.sn].annualScore}%${promotionMap[selectedStudent?.sn].weightLabel ? ` (${promotionMap[selectedStudent?.sn].weightLabel})` : ''}`}
                             </span>
                           )}
                         </div>
@@ -497,14 +497,16 @@ export default function ReportEditor({
                           className="w-full bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
                         >
                           <option value="">-- None --</option>
-                          {promotionMap[selectedStudent?.sn] && (
+                          {promotionMap[selectedStudent?.sn]?.autoPromotedTo && (
                             <option value={promotionMap[selectedStudent?.sn].autoPromotedTo}>
-                              ★ {promotionMap[selectedStudent?.sn].autoPromotedTo}
+                              ★ {promotionMap[selectedStudent?.sn].autoPromotedTo} (Recommended)
                             </option>
                           )}
-                          {effectiveClassOptions.map((opt, idx) => (
-                            <option key={idx} value={opt}>{opt}</option>
-                          ))}
+                          {effectiveClassOptions
+                            .filter((opt) => opt !== promotionMap[selectedStudent?.sn]?.autoPromotedTo)
+                            .map((opt, idx) => (
+                              <option key={idx} value={opt}>{opt}</option>
+                            ))}
                         </select>
                       </div>
                     )}
@@ -780,6 +782,7 @@ export default function ReportEditor({
                 viewingTerm={viewingTerm}
                 institution={institution}
                 pageMode={isSubjectTeacherView ? REPORT_PRINT_MODES.BOTH : printPageMode}
+                autoPromotedTo={promotionMap[previewStudent?.sn]?.autoPromotedTo || ''}
               />
             </ReportPaperPreview>
           ) : (

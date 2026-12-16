@@ -7,6 +7,7 @@ import {
   REPORT_PRINT_MODES,
   normalizeReportPrintMode,
 } from '../utils/schoolDataHandlers';
+import { formatPromotionRowDisplay } from '../utils/rolloverHelpers';
 import KgReportCard from './KgReportCard';
 import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
@@ -60,6 +61,7 @@ export default function ReportCard({
   viewingTerm,
   institution,
   pageMode = REPORT_PRINT_MODES.BOTH,
+  autoPromotedTo = '',
 }) {
   if (!student) return null;
 
@@ -84,6 +86,7 @@ export default function ReportCard({
         viewingTerm={viewingTerm}
         institution={institution}
         pageMode={normalizedPageMode}
+        autoPromotedTo={autoPromotedTo}
       />
     );
   }
@@ -133,7 +136,12 @@ export default function ReportCard({
   const isExtraCompact = subjects.length >= 12;
   const isCompactTable = subjects.length >= 11;
   const isMediumTable = subjects.length === 10;
-  const hasPromotionRow = Boolean(viewingTerm === 'Term 3' && student.promotedTo);
+  const resolvedPromotedTo =
+    viewingTerm === 'Term 3'
+      ? (String(student.promotedTo || '').trim() || String(autoPromotedTo || '').trim())
+      : '';
+  const promotionDisplay = formatPromotionRowDisplay(resolvedPromotedTo, false);
+  const hasPromotionRow = Boolean(promotionDisplay.value);
   const compactFooterArea = isCompactTable || (isMediumTable && hasPromotionRow);
   const rowPadClass = isExtraCompact
     ? 'py-[3px]'
@@ -340,8 +348,8 @@ export default function ReportCard({
           interest={student.interest}
           remarks={student.remarks}
           remarksLabel="Class Teacher's Remarks:"
-          promotedTo={hasPromotionRow ? student.promotedTo : ''}
-          promotedLabel="Promoted to:"
+          promotedTo={hasPromotionRow ? promotionDisplay.value : ''}
+          promotedLabel={promotionDisplay.label || "Promoted to:"}
           compact={compactFooterArea}
         />
 

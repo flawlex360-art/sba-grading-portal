@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { TrendingUp, TrendingDown, Minus, BookOpen, Users, User } from 'lucide-react';
 import { computeClassResults } from '../utils/calculations';
+import { findMatchingStudentAcrossTerm } from '../utils/rolloverHelpers';
 import {
   SCHOOL_LEVELS,
   getDefaultSubjectMapForLevel,
@@ -149,7 +150,10 @@ export default function TrendAnalysis({
         }, 0);
         averageScore = validStudents > 0 ? sumAcrossStudents / validStudents : 0;
       } else {
-        const studentResult = resultsForTerm.find(s => (s.sn || s.id || '').toString() === selectedStudent);
+        const selectedObj = (students || []).find(s => (s.sn || s.id || '').toString() === selectedStudent);
+        const studentResult = selectedObj
+          ? findMatchingStudentAcrossTerm(selectedObj, resultsForTerm)
+          : resultsForTerm.find(s => (s.sn || s.id || '').toString() === selectedStudent);
         if (studentResult) {
           const vals = targetSubjects
             .map(subName => studentResult.subjects?.[subName]?.total)
@@ -164,7 +168,7 @@ export default function TrendAnalysis({
         Average: parseFloat(averageScore.toFixed(2))
       };
     });
-  }, [terms, historicalResults, selectedStudent, viewMode, isSubjectTeacherMode, allSubjectNames, activeSubjectsForView]);
+  }, [terms, historicalResults, selectedStudent, viewMode, isSubjectTeacherMode, allSubjectNames, activeSubjectsForView, students, isKgMode]);
 
   // Extract graph data for Subject-by-Subject
   const subjectChartData = useMemo(() => {
@@ -192,7 +196,10 @@ export default function TrendAnalysis({
           }, 0);
           value = assessedCount > 0 ? totalSub / assessedCount : 0;
         } else {
-          const studentResult = results.find(s => (s.sn || s.id || '').toString() === selectedStudent);
+          const selectedObj = (students || []).find(s => (s.sn || s.id || '').toString() === selectedStudent);
+          const studentResult = selectedObj
+            ? findMatchingStudentAcrossTerm(selectedObj, results)
+            : results.find(s => (s.sn || s.id || '').toString() === selectedStudent);
           if (studentResult && studentResult.subjects?.[sub] && typeof studentResult.subjects[sub].total === 'number') {
             value = studentResult.subjects[sub].total;
           }
@@ -203,7 +210,7 @@ export default function TrendAnalysis({
     });
 
     return { data, subjects: activeSubjectsForView };
-  }, [terms, historicalResults, selectedStudent, activeSubjectsForView]);
+  }, [terms, historicalResults, selectedStudent, activeSubjectsForView, students]);
 
   // Compute Growth Metrics (dynamically scoped to the active subject area or overall class)
   const growthMetrics = useMemo(() => {

@@ -14,6 +14,7 @@ import {
   REPORT_PRINT_MODES,
   normalizeReportPrintMode,
 } from '../utils/schoolDataHandlers';
+import { formatPromotionRowDisplay } from '../utils/rolloverHelpers';
 import SchoolCrestImage from './SchoolCrestImage';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import {
@@ -58,6 +59,7 @@ export default function KgReportCard({
   viewingTerm,
   institution,
   pageMode = REPORT_PRINT_MODES.BOTH,
+  autoPromotedTo = '',
 }) {
   if (!student) return null;
 
@@ -94,7 +96,12 @@ export default function KgReportCard({
   const socialHabits = student.socialHabits && typeof student.socialHabits === 'object' ? student.socialHabits : {};
 
   const headTeacherName = resolveHeadTeacherName(institution, metadata);
-  const hasPromotionRow = Boolean(viewingTerm === 'Term 3' && student.promotedTo);
+  const resolvedPromotedTo =
+    viewingTerm === 'Term 3'
+      ? (String(student.promotedTo || '').trim() || String(autoPromotedTo || '').trim())
+      : '';
+  const promotionDisplay = formatPromotionRowDisplay(resolvedPromotedTo, true);
+  const hasPromotionRow = Boolean(promotionDisplay.value);
 
   return (
     <div className="print-page report-card-sheet max-w-[820px] mx-auto space-y-6 print:space-y-0 text-black">
@@ -283,8 +290,8 @@ export default function KgReportCard({
           interest={student.interest}
           remarks={student.remarks}
           remarksLabel="Facilitator's Remarks:"
-          promotedTo={hasPromotionRow ? student.promotedTo : ''}
-          promotedLabel="Transition / Promoted To:"
+          promotedTo={hasPromotionRow ? promotionDisplay.value : ''}
+          promotedLabel={promotionDisplay.label || "Transition to:"}
           compact
         />
 

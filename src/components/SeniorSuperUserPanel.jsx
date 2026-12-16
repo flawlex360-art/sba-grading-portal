@@ -21,12 +21,23 @@ import {
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
 import {
+  buildTeacherSubjectInfo,
+  applyDefaultTermSettings,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
   DEFAULT_TERM_DATE,
   DEFAULT_NEXT_TERM_BEGINS,
   DEFAULT_TIMES_OPEN,
 } from '../utils/schoolDataHandlers';
+import { computeCumulativePromotion } from '../utils/calculations';
+import {
+  TERM_KEYS,
+  computeNextAcademicYear,
+  buildClassTermTransitionPlan,
+  buildTermMetaSnapshot,
+  archiveHasData,
+  buildEndOfYearPromotionPlan,
+} from '../utils/rolloverHelpers';
 
 function CrestUploadInput({ value, onChange, compact = false }) {
   const [processing, setProcessing] = useState(false);
@@ -114,6 +125,10 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
   const [editCrestUrl, setEditCrestUrl] = useState('');
   const [editAcademicYear, setEditAcademicYear] = useState('');
   const [smsModalInst, setSmsModalInst] = useState(null);
+  const [pendingTermSwitch, setPendingTermSwitch] = useState(null); // { inst, oldTerm, newTerm }
+  const [switchingTerm, setSwitchingTerm] = useState(false);
+  const [pendingYearRollover, setPendingYearRollover] = useState(null); // { inst, nextAcademicYear, promoteLearners, confirmText, acknowledgeNonTerm3 }
+  const [rollingOverYear, setRollingOverYear] = useState(false);
   // Form State
   const [schoolName, setSchoolName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -443,121 +458,311 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
 
   const archiveTermData = async (instId, academicYear, termToArchive) => {
     try {
-      const targetInst = institutions.find((item) => item.id === instId) || null;
-      const disabledKeys = getInstitutionDisabledSubjectKeys(targetInst);
+      const freshInstSnap = await getDoc(doc(db, "institutions", instId));
+      const targetInst = freshInstSnap.exists()
+        ? { id: freshInstSnap.id, ...freshInstSnap.data() }
+        : (institutions.find((item) => item.id === instId) || null);
       const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", instId));
       const snapTeachers = await getDocs(qTeachers);
-      
-      const archivePromises = [];
-      
+
+      let archivedCount = 0;
+      let skippedEmptyCount = 0;
+
       for (const tDoc of snapTeachers.docs) {
-        const tData = tDoc.data();
+        const tData = { uid: tDoc.id, ...tDoc.data() };
         if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.assignedClass === 'Subject Teacher') continue;
-        
+
         const teacherUid = tDoc.id;
         const sDoc = await getDoc(doc(db, "schools", teacherUid));
-        if (sDoc.exists()) {
-          const sData = sDoc.data();
-          const termData = sData.terms?.[termToArchive];
-          if (termData) {
-            const archiveId = `${instId}_${academicYear.replace('/', '-')}_${termToArchive.replace(' ', '')}_${teacherUid}`;
-            const archivedClassName = tData.assignedClass || sData.metadata?.classLevel || '';
-            const archivedLevel = resolveSchoolLevel(archivedClassName, tData.level);
-            const activeSubList = filterActiveSubjectsForLevel(
-              tData.subjects || sData.subList || [],
-              archivedLevel,
-              archivedClassName,
-              disabledKeys
-            );
-            archivePromises.push(
-              setDoc(doc(db, "archives", archiveId), {
-                institutionId: instId,
-                academicYear,
-                term: termToArchive,
-                teacherId: teacherUid,
-                assignedClass: archivedClassName,
-                teacherName: resolveSyncedTeacherName(tData.name, sData.metadata?.teacherName),
-                subList: activeSubList,
-                grades: termData.grades || {},
-                students: termData.students || [],
-                archivedAt: new Date().toISOString()
-              })
-            );
+        if (!sDoc.exists()) continue;
+
+        const sData = sDoc.data();
+        const termData = sData.terms?.[termToArchive];
+        if (!termData) continue;
+
+        const archiveId = `${instId}_${academicYear.replace(/\//g, '-')}_${termToArchive.replace(/\s+/g, '')}_${teacherUid}`;
+        const archivedClassName = tData.assignedClass || sData.metadata?.classLevel || '';
+        const { level: archivedLevel, teacherSubjects: activeSubList } = buildTeacherSubjectInfo(
+          tData,
+          sData.metadata,
+          targetInst
+        );
+        const hydratedMeta = applyDefaultTermSettings(sData.metadata || {}, targetInst);
+        const archivePayload = {
+          institutionId: instId,
+          academicYear,
+          term: termToArchive,
+          teacherId: teacherUid,
+          assignedClass: archivedClassName,
+          level: archivedLevel,
+          teacherName: resolveSyncedTeacherName(tData.name, sData.metadata?.teacherName),
+          subList: activeSubList,
+          grades: termData.grades || {},
+          gradeMeta: termData.gradeMeta || {},
+          students: termData.students || [],
+          metadata: termData.meta || buildTermMetaSnapshot(hydratedMeta, targetInst, termToArchive),
+          archivedAt: new Date().toISOString(),
+        };
+
+        // Safety guard: NEVER overwrite an existing populated archive with an empty snapshot
+        if (!archiveHasData(archivePayload)) {
+          const existingSnap = await getDoc(doc(db, "archives", archiveId));
+          if (existingSnap.exists() && archiveHasData(existingSnap.data())) {
+            skippedEmptyCount += 1;
+            continue;
           }
         }
+
+        await setDoc(doc(db, "archives", archiveId), archivePayload);
+        archivedCount += 1;
       }
-      await Promise.all(archivePromises);
+
+      return { archivedCount, skippedEmptyCount };
     } catch (e) {
       console.error("Error archiving term data:", e);
       throw e;
     }
   };
 
-  const updateInstitutionTerm = async (inst, newTerm) => {
-    const id = inst.id;
-    const oldTerm = inst.activeTerm;
-    const academicYear = inst.academicYear || "2026/2027";
-    
+  const requestInstitutionTermSwitch = (inst, newTerm) => {
+    const oldTerm = inst.activeTerm || 'Term 1';
     if (oldTerm === newTerm) return;
-    
-    const toastId = toast.loading(`Archiving ${oldTerm} and switching to ${newTerm}...`);
-    try {
-      await archiveTermData(id, academicYear, oldTerm);
-      await setDoc(doc(db, "institutions", id), { activeTerm: newTerm }, { merge: true });
-      toast.success(`${oldTerm} archived and active term updated!`, { id: toastId });
-      setInstitutions(prev => prev.map(i => i.id === id ? { ...i, activeTerm: newTerm } : i));
-    } catch (e) {
-      console.error(e);
-      toast.error("Failed to update term.", { id: toastId });
-    }
+    setPendingTermSwitch({ inst, oldTerm, newTerm });
   };
 
-  const handleEndOfYearRollover = async (inst) => {
-    const confirmed = window.prompt(`Type "CONFIRM" to archive Term 3 and reset ${inst.schoolName} for the New Academic Year.`);
-    if (confirmed !== "CONFIRM") return;
+  const executeInstitutionTermSwitch = async () => {
+    if (!pendingTermSwitch || switchingTerm) return;
+    const { inst, oldTerm, newTerm } = pendingTermSwitch;
+    const id = inst.id;
+    const academicYear = inst.academicYear || "2026/2027";
 
-    let nextAcademicYear = window.prompt("Enter the New Academic Year (e.g., 2027/2028):", "2027/2028");
-    if (!nextAcademicYear) return;
-
-    const toastId = toast.loading(`Archiving Term 3 and rolling over ${inst.schoolName}...`);
+    setSwitchingTerm(true);
+    const toastId = toast.loading(`Archiving ${oldTerm}, carrying forward rosters, and switching to ${newTerm}...`);
     try {
-      const academicYear = inst.academicYear || "2026/2027";
-      // 1. Archive Term 3
-      await archiveTermData(inst.id, academicYear, "Term 3");
+      // 1. Archive outgoing term safely (never overwrites non-empty archive with empty data)
+      await archiveTermData(id, academicYear, oldTerm);
 
-      // 2. Wipe teacher terms data completely
-      const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", inst.id));
+      // 2. Fetch fresh institution doc for accurate term metadata snapshots
+      const freshInstSnap = await getDoc(doc(db, "institutions", id));
+      const freshInst = freshInstSnap.exists() ? { id: freshInstSnap.id, ...freshInstSnap.data() } : inst;
+
+      // 3. Carry forward rosters (only when destination term is empty), stamp permanent studentIds,
+      //    snapshot outgoing term metadata, and update activeTerm on every class document
+      const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", id));
       const snapTeachers = await getDocs(qTeachers);
-      
-      const wipePromises = [];
+
+      let totalCarriedLearners = 0;
+      let classesUpdated = 0;
+      let classesAlreadyPopulated = 0;
+      const failedClasses = [];
+
       for (const tDoc of snapTeachers.docs) {
         const tData = tDoc.data();
         if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.assignedClass === 'Subject Teacher') continue;
-        const teacherUid = tDoc.id;
-        wipePromises.push(
-          updateDoc(doc(db, "schools", teacherUid), {
-            terms: {
-              "Term 1": { students: [], grades: {}, rosterVersion: 0 },
-              "Term 2": { students: [], grades: {}, rosterVersion: 0 },
-              "Term 3": { students: [], grades: {}, rosterVersion: 0 }
-            },
-            activeTerm: "Term 1"
-          }).catch(() => {})
-        );
-      }
-      await Promise.all(wipePromises);
 
-      // 3. Update institution to new academic year and reset to Term 1
-      await setDoc(doc(db, "institutions", inst.id), { 
+        const teacherUid = tDoc.id;
+        const schoolRef = doc(db, "schools", teacherUid);
+        const sSnap = await getDoc(schoolRef);
+        if (!sSnap.exists()) continue;
+
+        const sData = sSnap.data();
+        const plan = buildClassTermTransitionPlan({
+          schoolData: sData,
+          oldTerm,
+          newTerm,
+          institution: freshInst,
+        });
+
+        try {
+          await updateDoc(schoolRef, {
+            terms: plan.terms,
+            activeTerm: plan.activeTerm,
+            'metadata.term': plan.metadataTermWord,
+          });
+          classesUpdated += 1;
+          totalCarriedLearners += plan.carriedForwardCount;
+          if (plan.skippedCarryoverBecausePopulated) {
+            classesAlreadyPopulated += 1;
+          }
+        } catch (clsErr) {
+          console.error(`Failed transitioning class ${tData.assignedClass || teacherUid}:`, clsErr);
+          failedClasses.push(tData.assignedClass || tData.name || teacherUid);
+        }
+      }
+
+      if (failedClasses.length > 0) {
+        toast.error(
+          `Term transition partially failed for: ${failedClasses.join(', ')}. Active term was NOT switched to avoid inconsistency.`,
+          { id: toastId, duration: 7000 }
+        );
+        return;
+      }
+
+      // 4. Update institution activeTerm only after all class docs succeeded
+      await setDoc(doc(db, "institutions", id), { activeTerm: newTerm }, { merge: true });
+      setInstitutions(prev => prev.map(i => i.id === id ? { ...i, activeTerm: newTerm } : i));
+      setPendingTermSwitch(null);
+
+      const summaryNote = totalCarriedLearners > 0
+        ? `Carried forward ${totalCarriedLearners} learners across ${classesUpdated} classes.`
+        : classesAlreadyPopulated > 0
+          ? `Preserved existing ${newTerm} rosters across ${classesAlreadyPopulated} classes.`
+          : `Updated ${classesUpdated} classes.`;
+      toast.success(`${oldTerm} archived & switched to ${newTerm}! ${summaryNote}`, { id: toastId, duration: 6000 });
+    } catch (e) {
+      console.error(e);
+      toast.error("Failed to switch term. No data was lost.", { id: toastId });
+    } finally {
+      setSwitchingTerm(false);
+    }
+  };
+
+  const openEndOfYearRolloverModal = (inst) => {
+    setPendingYearRollover({
+      inst,
+      nextAcademicYear: computeNextAcademicYear(inst.academicYear || "2026/2027"),
+      promoteLearners: true,
+      confirmText: '',
+      acknowledgeNonTerm3: inst.activeTerm === 'Term 3',
+    });
+  };
+
+  const executeEndOfYearRollover = async () => {
+    if (!pendingYearRollover || rollingOverYear) return;
+    const { inst, nextAcademicYear, promoteLearners, confirmText, acknowledgeNonTerm3 } = pendingYearRollover;
+    const cleanNextYear = String(nextAcademicYear || '').trim();
+    if (confirmText !== 'CONFIRM') {
+      toast.error('Type CONFIRM in uppercase to proceed.');
+      return;
+    }
+    if (!cleanNextYear) {
+      toast.error('Please enter the new academic year (e.g. 2027/2028).');
+      return;
+    }
+    if (inst.activeTerm !== 'Term 3' && !acknowledgeNonTerm3) {
+      toast.error('Please acknowledge that this school is not currently on Term 3 before proceeding.');
+      return;
+    }
+
+    setRollingOverYear(true);
+    const toastId = toast.loading(`Archiving all terms and rolling over ${inst.schoolName} to ${cleanNextYear}...`);
+    try {
+      const academicYear = inst.academicYear || "2026/2027";
+      const freshInstSnap = await getDoc(doc(db, "institutions", inst.id));
+      const freshInst = freshInstSnap.exists() ? { id: freshInstSnap.id, ...freshInstSnap.data() } : inst;
+
+      // 1. Archive ALL 3 terms safely before touching any live class data
+      for (const tKey of TERM_KEYS) {
+        await archiveTermData(inst.id, academicYear, tKey);
+      }
+
+      // 2. Load all class docs and compute final Term 3 promotion recommendations
+      const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", inst.id));
+      const snapTeachers = await getDocs(qTeachers);
+
+      const classEntries = [];
+      for (const tDoc of snapTeachers.docs) {
+        const tData = { uid: tDoc.id, ...tDoc.data() };
+        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.assignedClass === 'Subject Teacher') continue;
+        const sSnap = await getDoc(doc(db, "schools", tDoc.id));
+        if (!sSnap.exists()) continue;
+        const sData = sSnap.data();
+        const assignedClass = tData.assignedClass || sData.metadata?.classLevel || '';
+        const { level, subjectMap, subjectsList } = buildTeacherSubjectInfo(tData, sData.metadata, freshInst);
+        const t3Students = Array.isArray(sData.terms?.['Term 3']?.students) ? sData.terms['Term 3'].students : [];
+        const promoList = computeCumulativePromotion(
+          sData.terms || {},
+          t3Students,
+          subjectsList,
+          subjectMap,
+          assignedClass,
+          { level }
+        );
+        const promotionMap = promoList.reduce((acc, item) => {
+          acc[item.sn] = item;
+          return acc;
+        }, {});
+
+        classEntries.push({
+          uid: tDoc.id,
+          assignedClass,
+          level,
+          teacherName: tData.name || '',
+          schoolData: sData,
+          promotionMap,
+        });
+      }
+
+      // 3. Build school-wide promotion / clean-start rosters
+      const { nextRostersByUid, graduatedLearners, summary } = buildEndOfYearPromotionPlan({
+        classEntries,
+        promoteLearners,
+      });
+
+      // 4. Archive graduating (BS. 9 / Completed) and externally transitioning learners so zero records are lost
+      if (graduatedLearners.length > 0) {
+        const gradArchiveId = `${inst.id}_${academicYear.replace(/\//g, '-')}_GRADUATED`;
+        await setDoc(doc(db, "archives", gradArchiveId), {
+          institutionId: inst.id,
+          academicYear,
+          term: 'Graduated',
+          teacherId: 'GRADUATED',
+          assignedClass: 'Graduated / Transitioned',
+          teacherName: 'Completed / Transitioned Learners',
+          students: graduatedLearners,
+          grades: {},
+          subList: [],
+          archivedAt: new Date().toISOString(),
+        });
+      }
+
+      // 5. Write next academic year's Term 1 rosters & reset Term 2/3 cleanly (surface any errors!)
+      const failedClasses = [];
+      for (const entry of classEntries) {
+        const nextTerm1Students = nextRostersByUid[entry.uid] || [];
+        try {
+          await updateDoc(doc(db, "schools", entry.uid), {
+            terms: {
+              "Term 1": { students: nextTerm1Students, grades: {}, rosterVersion: 0 },
+              "Term 2": { students: [], grades: {}, rosterVersion: 0 },
+              "Term 3": { students: [], grades: {}, rosterVersion: 0 },
+            },
+            activeTerm: "Term 1",
+            'metadata.academicYear': cleanNextYear,
+            'metadata.term': 'ONE',
+            activeParentReportLinks: [],
+          });
+        } catch (clsErr) {
+          console.error(`Rollover failed for ${entry.assignedClass || entry.uid}:`, clsErr);
+          failedClasses.push(entry.assignedClass || entry.teacherName || entry.uid);
+        }
+      }
+
+      if (failedClasses.length > 0) {
+        toast.error(
+          `Rollover archived all terms, but failed updating: ${failedClasses.join(', ')}. Please retry.`,
+          { id: toastId, duration: 8000 }
+        );
+        return;
+      }
+
+      // 6. Update institution to new academic year and reset to Term 1
+      await setDoc(doc(db, "institutions", inst.id), {
         activeTerm: "Term 1",
-        academicYear: nextAcademicYear 
+        academicYear: cleanNextYear,
       }, { merge: true });
 
-      toast.success("End of year rollover complete!", { id: toastId });
+      setPendingYearRollover(null);
+      const promoSummary = promoteLearners
+        ? `Promoted: ${summary.promotedCount}, Repeated: ${summary.repeatedCount}, Graduated/Transitioned: ${summary.graduatedCount + summary.unmatchedTransitionCount}.`
+        : 'All classes reset cleanly with empty Term 1 rosters.';
+      toast.success(`Rollover to ${cleanNextYear} complete! All 3 terms archived. ${promoSummary}`, { id: toastId, duration: 7000 });
       fetchInstitutions();
     } catch (e) {
       console.error(e);
       toast.error("Failed to perform end of year rollover.", { id: toastId });
+    } finally {
+      setRollingOverYear(false);
     }
   };
 
@@ -881,7 +1086,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                       <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                         <select 
                           value={inst.activeTerm}
-                          onChange={(e) => updateInstitutionTerm(inst, e.target.value)}
+                          onChange={(e) => requestInstitutionTermSwitch(inst, e.target.value)}
                           className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs px-2 py-1 rounded focus:ring-violet-500 focus:border-violet-500 w-full font-bold text-violet-700 dark:text-violet-400"
                         >
                           <option value="Term 1">Term 1</option>
@@ -967,10 +1172,10 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleEndOfYearRollover(inst);
+                            openEndOfYearRolloverModal(inst);
                           }}
                           className="p-1.5 text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg transition-colors"
-                          title="End of Year Rollover (Archive Term 3)"
+                          title="End of Year Rollover (Archive All Terms & Promote)"
                         >
                           <Archive className="w-4 h-4" />
                         </button>
@@ -1027,6 +1232,221 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
           </table>
         </div>
       </main>
+
+      {/* Safe Term Switch Confirmation Modal */}
+      {pendingTermSwitch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => !switchingTerm && setPendingTermSwitch(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-violet-100 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400 shrink-0">
+                <Archive className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Switch {pendingTermSwitch.inst.schoolName} to {pendingTermSwitch.newTerm}?
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  Academic Year: <strong>{pendingTermSwitch.inst.academicYear || '2026/2027'}</strong> ({pendingTermSwitch.oldTerm} → {pendingTermSwitch.newTerm})
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300 space-y-1.5">
+              <p className="font-semibold text-zinc-800 dark:text-zinc-100">What happens automatically (Zero Data Loss):</p>
+              <ul className="list-disc list-inside space-y-1 text-[11px] leading-relaxed">
+                <li><strong>{pendingTermSwitch.oldTerm}</strong> marks, rosters, dates &amp; active subjects are archived safely (never overwriting populated archives with empty data).</li>
+                <li>Class rosters (learner names, permanent IDs, DOB &amp; parent phone numbers) are carried forward into <strong>{pendingTermSwitch.newTerm}</strong> for any class whose {pendingTermSwitch.newTerm} roster is empty, with fresh empty gradebooks &amp; attendance.</li>
+                <li>If a class already has <strong>{pendingTermSwitch.newTerm}</strong> records, they are kept untouched.</li>
+                <li>Headteacher &amp; Teacher portals switch immediately to <strong>{pendingTermSwitch.newTerm}</strong>.</li>
+              </ul>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={switchingTerm}
+                onClick={() => setPendingTermSwitch(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={switchingTerm}
+                onClick={executeInstitutionTermSwitch}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white shadow-sm disabled:opacity-50"
+              >
+                {switchingTerm ? 'Switching Term...' : `Confirm Switch to ${pendingTermSwitch.newTerm}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Safe End-of-Year Rollover & Auto-Promotion Modal */}
+      {pendingYearRollover && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
+          onClick={() => !rollingOverYear && setPendingYearRollover(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-4 my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+                <Archive className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  End-of-Year Rollover — {pendingYearRollover.inst.schoolName}
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Current Year: <strong>{pendingYearRollover.inst.academicYear || '2026/2027'}</strong> · Active Term: <strong>{pendingYearRollover.inst.activeTerm || 'Term 1'}</strong>
+                </p>
+              </div>
+            </div>
+
+            {pendingYearRollover.inst.activeTerm !== 'Term 3' && (
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/70 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Warning: This school is currently in {pendingYearRollover.inst.activeTerm}, not Term 3!</span>
+                </div>
+                <p className="text-[11px]">
+                  End-of-Year Rollover resets Term 1–3 for a new academic year (all existing terms will be archived first). Only proceed if you intentionally want to close this academic year early.
+                </p>
+                <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pendingYearRollover.acknowledgeNonTerm3}
+                    onChange={(e) =>
+                      setPendingYearRollover((prev) => (prev ? { ...prev, acknowledgeNonTerm3: e.target.checked } : null))
+                    }
+                    className="rounded border-amber-400 text-amber-600"
+                  />
+                  <span>I understand this school is not in Term 3 and still want to roll over the academic year.</span>
+                </label>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                  New Academic Year
+                </label>
+                <input
+                  type="text"
+                  value={pendingYearRollover.nextAcademicYear}
+                  onChange={(e) =>
+                    setPendingYearRollover((prev) => (prev ? { ...prev, nextAcademicYear: e.target.value } : null))
+                  }
+                  placeholder="e.g. 2027/2028"
+                  className="select-text w-full bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs font-semibold"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Next Year Roster Setup
+                </label>
+                <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-colors ${
+                  pendingYearRollover.promoteLearners
+                    ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20'
+                    : 'border-zinc-200 dark:border-zinc-800'
+                }`}>
+                  <input
+                    type="radio"
+                    name="rolloverMode"
+                    checked={pendingYearRollover.promoteLearners}
+                    onChange={() =>
+                      setPendingYearRollover((prev) => (prev ? { ...prev, promoteLearners: true } : null))
+                    }
+                    className="mt-0.5 text-emerald-600"
+                  />
+                  <div>
+                    <div className="font-bold text-zinc-900 dark:text-white">
+                      Auto-Promote Learners to Next Classes (Recommended)
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Archives Term 1, Term 2 &amp; Term 3, promotes passing learners (e.g. KG 2 → BS. 1, BS. 7 → BS. 8), keeps repeating learners in their class, preserves parent phone numbers &amp; DOBs, and archives BS. 9 graduates.
+                    </p>
+                  </div>
+                </label>
+
+                <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-colors ${
+                  !pendingYearRollover.promoteLearners
+                    ? 'border-zinc-400 bg-zinc-50 dark:bg-zinc-950/60'
+                    : 'border-zinc-200 dark:border-zinc-800'
+                }`}>
+                  <input
+                    type="radio"
+                    name="rolloverMode"
+                    checked={!pendingYearRollover.promoteLearners}
+                    onChange={() =>
+                      setPendingYearRollover((prev) => (prev ? { ...prev, promoteLearners: false } : null))
+                    }
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="font-bold text-zinc-900 dark:text-white">
+                      Start Fresh (Empty Rosters)
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Archives Term 1, Term 2 &amp; Term 3, then resets all classes to empty Term 1 rosters.
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+                  Type CONFIRM to execute rollover
+                </label>
+                <input
+                  type="text"
+                  value={pendingYearRollover.confirmText}
+                  onChange={(e) =>
+                    setPendingYearRollover((prev) => (prev ? { ...prev, confirmText: e.target.value } : null))
+                  }
+                  placeholder="CONFIRM"
+                  className="select-text w-full bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs font-mono font-bold tracking-wider"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <button
+                type="button"
+                disabled={rollingOverYear}
+                onClick={() => setPendingYearRollover(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  rollingOverYear ||
+                  pendingYearRollover.confirmText !== 'CONFIRM' ||
+                  !pendingYearRollover.nextAcademicYear.trim() ||
+                  (pendingYearRollover.inst.activeTerm !== 'Term 3' && !pendingYearRollover.acknowledgeNonTerm3)
+                }
+                onClick={executeEndOfYearRollover}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm disabled:opacity-40"
+              >
+                {rollingOverYear ? 'Rolling Over...' : `Roll Over to ${pendingYearRollover.nextAcademicYear || 'New Year'}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Per-School SMS API Key & Package Modal */}
       {smsModalInst && (

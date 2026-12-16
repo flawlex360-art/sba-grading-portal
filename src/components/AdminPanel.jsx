@@ -12,6 +12,7 @@ import ReportEditor from './ReportEditor';
 import TrendAnalysis from './TrendAnalysis';
 import ReportCard from './ReportCard';
 import Gradebook from './Gradebook';
+import KgAssessmentBook from './KgAssessmentBook';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import ParentsSmsTab from './ParentsSmsTab';
 import SchoolCrestImage from './SchoolCrestImage';
@@ -31,6 +32,10 @@ import {
   getInitialSelectedSubjectKeysForLevel,
 } from '../constants/curriculum';
 import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
+import {
+  normalizeTermKey,
+  termKeyToMetadataWord,
+} from '../utils/rolloverHelpers';
 import {
   buildTeacherSubjectInfo,
   buildClassTermMetadata,
@@ -428,6 +433,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
                 institution={institution}
                 viewingTerm={printData.metadata?.term}
                 pageMode={printData.printMode || REPORT_PRINT_MODES.BOTH}
+                autoPromotedTo={printData.promotionMap?.[student.sn]?.autoPromotedTo || ''}
               />
             ))
           ) : (
@@ -440,6 +446,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               institution={institution}
               viewingTerm={printData.metadata?.term}
               pageMode={printData.printMode || REPORT_PRINT_MODES.BOTH}
+              autoPromotedTo={printData.promotionMap?.[printSingleStudent?.sn]?.autoPromotedTo || ''}
             />
           )}
         </div>
@@ -656,8 +663,8 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 
   // Default initial school template for newly registered teachers
   const getInitialSchoolData = (tName, cName, sName, dist, trm, acadYr, headTchName = '') => {
-    const termMap = { "ONE": "Term 1", "TWO": "Term 2", "THREE": "Term 3" };
-    const mappedActiveTerm = termMap[trm] || "Term 1";
+    const mappedActiveTerm = normalizeTermKey(trm);
+    const mappedTermWord = termKeyToMetadataWord(mappedActiveTerm);
     const resolvedLevel = resolveSchoolLevel(cName);
     const isKg = resolvedLevel === SCHOOL_LEVELS.KG;
     const isPrimary = resolvedLevel === SCHOOL_LEVELS.PRIMARY;
@@ -668,7 +675,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         district: dist,
         classLevel: cName,
         level: resolvedLevel,
-        term: trm,
+        term: mappedTermWord,
         academicYear: acadYr,
         teacherName: tName,
         headTeacherName: headTchName || resolveHeadTeacherName(institution, null),
@@ -680,10 +687,9 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
       grades: {},
       activeTerm: mappedActiveTerm,
       terms: {
-        [mappedActiveTerm]: {
-          grades: {},
-          students: []
-        }
+        "Term 1": { grades: {}, students: [], rosterVersion: 0 },
+        "Term 2": { grades: {}, students: [], rosterVersion: 0 },
+        "Term 3": { grades: {}, students: [], rosterVersion: 0 },
       },
       dropLists: {
         conduct: isKg ? [...KG_CONDUCT] : [
@@ -1445,7 +1451,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                         </td>
                         <td className="px-2 py-2.5 text-zinc-550 dark:text-zinc-400 font-semibold text-[10px]">
                           <span className="bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded">
-                            {teacher.activeTerm || 'Term 1'}
+                            {institution?.activeTerm || teacher.activeTerm || 'Term 1'}
                           </span>
                         </td>
                                                 <td className="px-2 py-2.5 flex justify-center gap-1.5">
@@ -2915,7 +2921,7 @@ function AdminOverviewTab({ teachers, institution }) {
   const [loading, setLoading] = useState(true);
   const [selectedClass, setSelectedClass] = useState(null);
   const [viewMode, setViewMode] = useState('positions'); // 'trends' or 'positions'
-  const [selectedTerm, setSelectedTerm] = useState('Term 1');
+  const [selectedTerm, setSelectedTerm] = useState(institution?.activeTerm || 'Term 1');
 
   useEffect(() => {
     async function loadData() {
@@ -2925,7 +2931,7 @@ function AdminOverviewTab({ teachers, institution }) {
           const docRef = doc(db, "schools", t.uid);
           const docSnap = await getDoc(docRef);
           const sData = docSnap.exists() ? docSnap.data() : null;
-          const activeTerm = sData?.activeTerm || "Term 1";
+          const activeTerm = institution?.activeTerm || sData?.activeTerm || "Term 1";
           const activeTermData = sData?.terms?.[activeTerm] || { students: [], grades: {} };
           return {
             ...t,
@@ -2943,7 +2949,7 @@ function AdminOverviewTab({ teachers, institution }) {
     }
     if (teachers.length > 0) loadData();
     else setLoading(false);
-  }, [teachers]);
+  }, [teachers, institution?.activeTerm]);
 
   if (loading) return <div className="p-8 text-center text-zinc-500">Loading class overviews...</div>;
 
@@ -3043,7 +3049,7 @@ function AdminOverviewTab({ teachers, institution }) {
         <div 
           key={c.uid}
           onClick={() => {
-            setSelectedTerm(c.schoolData?.activeTerm || 'Term 1');
+            setSelectedTerm(institution?.activeTerm || c.schoolData?.activeTerm || 'Term 1');
             setSelectedClass(c);
           }}
           className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 rounded-xl hover:border-emerald-ink/30 cursor-pointer transition-all hover:shadow-lg dark:hover:shadow-emerald-ink/5 group"
@@ -3068,11 +3074,11 @@ function AdminOverviewTab({ teachers, institution }) {
   );
 }
 
-function useAdminClassRecords() {
+function useAdminClassRecords(institution = null) {
   const [selectedTeacherId, setSelectedTeacherId] = useState('');
   const [classData, setClassData] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [selectedTerm, setSelectedTerm] = useState('Term 1');
+  const [selectedTerm, setSelectedTerm] = useState(institution?.activeTerm || 'Term 1');
   const classDataRef = useRef(null);
 
   const updateClassData = (updater) => {
@@ -3098,7 +3104,7 @@ function useAdminClassRecords() {
         if (!active) return;
         if (docSnap.exists()) {
           const sData = docSnap.data();
-          const activeTermVal = sData.activeTerm || 'Term 1';
+          const activeTermVal = institution?.activeTerm || sData.activeTerm || 'Term 1';
           setSelectedTerm(activeTermVal);
           classDataRef.current = sData;
           setClassData(sData);
@@ -3119,7 +3125,7 @@ function useAdminClassRecords() {
     return () => {
       active = false;
     };
-  }, [selectedTeacherId]);
+  }, [selectedTeacherId, institution?.activeTerm]);
 
   return {
     selectedTeacherId,
@@ -3191,7 +3197,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
     loading,
     selectedTerm,
     setSelectedTerm,
-  } = useAdminClassRecords();
+  } = useAdminClassRecords(institution);
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
   const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata, institution);
@@ -3270,7 +3276,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
               dropLists={classData.dropLists}
               institution={institution}
               onSave={handleSaveStudentReport}
-              onPrintAll={(mode = REPORT_PRINT_MODES.BOTH) => {
+              onPrintAll={(mode = REPORT_PRINT_MODES.BOTH, promoMap = {}) => {
                 setPrintData({ 
                   students: currentStudents, 
                   metadata: mergedMetadata, 
@@ -3278,11 +3284,12 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
                   teacherSubjects: tSubjects, 
                   currentUser: { email: adminEmail, uid: selectedTeacherId },
                   printMode: normalizeReportPrintMode(mode),
+                  promotionMap: promoMap && typeof promoMap === 'object' ? promoMap : {},
                 });
                 setPrintAll(true);
                 setTimeout(() => window.print(), 300);
               }}
-              onPrintSingle={(s, mode = REPORT_PRINT_MODES.BOTH) => {
+              onPrintSingle={(s, mode = REPORT_PRINT_MODES.BOTH, promoMap = {}) => {
                 setPrintData({ 
                   students: [s], 
                   metadata: mergedMetadata, 
@@ -3290,6 +3297,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
                   teacherSubjects: tSubjects, 
                   currentUser: { email: adminEmail, uid: selectedTeacherId },
                   printMode: normalizeReportPrintMode(mode),
+                  promotionMap: promoMap && typeof promoMap === 'object' ? promoMap : {},
                 });
                 setPrintSingleStudent(s);
                 setTimeout(() => window.print(), 300);
@@ -3315,7 +3323,7 @@ function AdminParentsSmsTab({ teachers, institution, adminUser, onSmsPackageUpda
     loading,
     selectedTerm,
     setSelectedTerm,
-  } = useAdminClassRecords();
+  } = useAdminClassRecords(institution);
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
   const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata, institution);
@@ -3518,6 +3526,12 @@ function AdminArchivesTab({ institution }) {
   }, [institution]);
 
   const uniqueYears = [...new Set(archives.map(a => a.academicYear))];
+  const availableArchiveTerms = [
+    "Term 1",
+    "Term 2",
+    "Term 3",
+    ...(archives.some((a) => a.academicYear === selectedYear && a.term === 'Graduated') ? ['Graduated'] : []),
+  ];
   
   const teachersForSelection = archives.filter(a => 
     a.academicYear === selectedYear && a.term === selectedTerm
@@ -3607,7 +3621,7 @@ function AdminArchivesTab({ institution }) {
              onChange={(e) => setSelectedTerm(e.target.value)}
              className="w-full bg-white dark:bg-[#121214] border border-zinc-300 dark:border-zinc-700 rounded-lg px-3 py-2 text-sm font-medium"
            >
-             {["Term 1", "Term 2", "Term 3"].map(t => (
+             {availableArchiveTerms.map(t => (
                <option key={t} value={t}>{t}</option>
              ))}
            </select>
@@ -3621,14 +3635,16 @@ function AdminArchivesTab({ institution }) {
            >
              {teachersForSelection.length === 0 && <option value="">No classes found</option>}
              {teachersForSelection.map(t => (
-               <option key={t.teacherId} value={t.teacherId}>{t.teacherName}</option>
+               <option key={t.teacherId} value={t.teacherId}>
+                 {t.assignedClass ? `${t.assignedClass} — ${t.teacherName || 'Teacher'}` : (t.teacherName || t.teacherId)}
+               </option>
              ))}
            </select>
          </div>
          <div>
            <button
              onClick={handleDownloadExcel}
-             disabled={!selectedArchive}
+             disabled={!selectedArchive || selectedArchive.term === 'Graduated'}
              className="px-4 py-2 bg-emerald-ink hover:bg-emerald-ink/90 text-white rounded-lg text-sm font-bold disabled:opacity-50 transition-colors flex items-center gap-2"
            >
              <FileSpreadsheet className="w-4 h-4" />
@@ -3638,19 +3654,70 @@ function AdminArchivesTab({ institution }) {
       </div>
       
       {selectedArchive ? (
-         <div className="mt-8">
-           <Gradebook 
-             students={selectedArchive.students || []}
-             initialGrades={selectedArchive.grades || {}}
-             viewingTerm={selectedArchive.term}
-             isReadOnly={true}
-             teacherSubjects={filterActiveSubjectsForLevel(
-               selectedArchive.subList || [],
-               resolveSchoolLevel(selectedArchive.assignedClass || ''),
-               selectedArchive.assignedClass || ''
-             )}
-           />
-         </div>
+         selectedArchive.term === 'Graduated' ? (
+           <div className="glass-card border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-x-auto">
+             <table className="w-full text-left text-xs border-collapse">
+               <thead>
+                 <tr className="bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 uppercase text-[10px]">
+                   <th className="p-3">S/N</th>
+                   <th className="p-3">Learner Name</th>
+                   <th className="p-3">Previous Class</th>
+                   <th className="p-3">Outcome</th>
+                   <th className="p-3">Annual Avg</th>
+                   <th className="p-3">Parent Contact</th>
+                 </tr>
+               </thead>
+               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800/60">
+                 {(selectedArchive.students || []).map((st, i) => (
+                   <tr key={st.studentId || i} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/30">
+                     <td className="p-3 font-mono text-zinc-500">{st.sn || i + 1}</td>
+                     <td className="p-3 font-semibold text-zinc-900 dark:text-zinc-100">{st.name}</td>
+                     <td className="p-3 text-zinc-600 dark:text-zinc-400">{st.fromClass || '—'}</td>
+                     <td className="p-3 font-medium text-emerald-700 dark:text-emerald-400">{st.outcome || 'Completed / BECE'}</td>
+                     <td className="p-3 font-mono">{st.annualScore != null ? `${st.annualScore}%` : '—'}</td>
+                     <td className="p-3 text-zinc-500">{[st.parentName, st.parentPhone].filter(Boolean).join(' • ') || '—'}</td>
+                   </tr>
+                 ))}
+               </tbody>
+             </table>
+           </div>
+         ) : resolveSchoolLevel(selectedArchive.assignedClass || '', selectedArchive.level) === SCHOOL_LEVELS.KG ? (
+           <div className="mt-8">
+             <KgAssessmentBook
+               key={selectedArchive.id}
+               students={selectedArchive.students || []}
+               gradesStore={selectedArchive.grades || {}}
+               metadata={{
+                 ...(selectedArchive.metadata || {}),
+                 classLevel: selectedArchive.assignedClass || 'KG 1',
+                 level: SCHOOL_LEVELS.KG,
+                 schoolName: institution?.schoolName || '',
+                 academicYear: selectedArchive.academicYear || '',
+               }}
+               teacherSubjects={
+                 Array.isArray(selectedArchive.subList) && selectedArchive.subList.length > 0
+                   ? selectedArchive.subList
+                   : KG_LEARNING_AREAS
+               }
+               isReadOnly={true}
+             />
+           </div>
+         ) : (
+           <div className="mt-8">
+             <Gradebook 
+               key={selectedArchive.id}
+               students={selectedArchive.students || []}
+               initialGrades={selectedArchive.grades || {}}
+               viewingTerm={selectedArchive.term}
+               isReadOnly={true}
+               teacherSubjects={filterActiveSubjectsForLevel(
+                 selectedArchive.subList || [],
+                 resolveSchoolLevel(selectedArchive.assignedClass || '', selectedArchive.level),
+                 selectedArchive.assignedClass || ''
+               )}
+             />
+           </div>
+         )
       ) : (
          <div className="py-12 text-center text-zinc-500 text-sm">
             No archive data available for this selection.

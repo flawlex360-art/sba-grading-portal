@@ -149,9 +149,20 @@ export default function App() {
   const [printAll, setPrintAll] = useState(false);
   const [printSingleStudent, setPrintSingleStudent] = useState(null);
   const [printPageMode, setPrintPageMode] = useState(REPORT_PRINT_MODES.BOTH);
+  const [printPromotionMap, setPrintPromotionMap] = useState({});
 
-  const handlePrintAll = (mode = REPORT_PRINT_MODES.BOTH) => {
+  const activeTermRef = useRef(activeTerm);
+  activeTermRef.current = activeTerm;
+  const userProfileRef = useRef(userProfile);
+  userProfileRef.current = userProfile;
+  const activeClassEntryRef = useRef(activeClassEntry);
+  activeClassEntryRef.current = activeClassEntry;
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
+  const handlePrintAll = (mode = REPORT_PRINT_MODES.BOTH, promoMap = {}) => {
     setPrintPageMode(normalizeReportPrintMode(mode));
+    setPrintPromotionMap(promoMap && typeof promoMap === 'object' ? promoMap : {});
     setPrintAll(true);
     setTimeout(() => {
       window.print();
@@ -159,8 +170,9 @@ export default function App() {
     }, 250);
   };
 
-  const handlePrintSingle = (student, mode = REPORT_PRINT_MODES.BOTH) => {
+  const handlePrintSingle = (student, mode = REPORT_PRINT_MODES.BOTH, promoMap = {}) => {
     setPrintPageMode(normalizeReportPrintMode(mode));
+    setPrintPromotionMap(promoMap && typeof promoMap === 'object' ? promoMap : {});
     setPrintSingleStudent(student);
     setTimeout(() => {
       window.print();
@@ -481,7 +493,30 @@ export default function App() {
       doc(db, "institutions", institution.id),
       (snap) => {
         if (snap.exists()) {
-          setInstitution({ id: snap.id, ...snap.data() });
+          const freshInst = { id: snap.id, ...snap.data() };
+          setInstitution(freshInst);
+
+          // If Senior Super Admin rolled the school to a new term while a teacher had this tab open,
+          // automatically reload the fresh term & carried-forward roster so they never overwrite the old term!
+          const prof = userProfileRef.current;
+          const authUser = currentUserRef.current;
+          if (
+            freshInst.activeTerm &&
+            activeTermRef.current &&
+            freshInst.activeTerm !== activeTermRef.current &&
+            prof &&
+            !prof.isAdmin &&
+            !prof.isSeniorSuperUser &&
+            authUser?.uid
+          ) {
+            const chosenCls = activeClassEntryRef.current;
+            const targetDocUid = chosenCls?.classUid || authUser.uid;
+            toast.success(`Your school has moved to ${freshInst.activeTerm}. Loading ${freshInst.activeTerm} records...`, {
+              id: 'term-rollover-sync',
+              duration: 5000,
+            });
+            fetchTeacherData(targetDocUid, freshInst.id, prof, chosenCls, authUser.uid);
+          }
         }
       },
       (err) => {
@@ -1467,6 +1502,20 @@ if (userProfile?.isSeniorSuperUser) {
 
   const isPrinting = printAll || !!printSingleStudent;
   const isReadOnly = viewingTerm !== activeTerm;
+  const historicalTermMeta =
+    isReadOnly && termData?.[viewingTerm]?.meta && typeof termData[viewingTerm].meta === 'object'
+      ? termData[viewingTerm].meta
+      : null;
+  const effectiveMetadata = historicalTermMeta
+    ? {
+        ...metadata,
+        date: historicalTermMeta.date || metadata?.date,
+        nextTermBegins: historicalTermMeta.nextTermBegins || metadata?.nextTermBegins,
+        timesOpen: Number(historicalTermMeta.timesOpen) > 0 ? Number(historicalTermMeta.timesOpen) : metadata?.timesOpen,
+        headTeacherName: historicalTermMeta.headTeacherName || metadata?.headTeacherName,
+        academicYear: historicalTermMeta.academicYear || metadata?.academicYear,
+      }
+    : metadata;
   const resolvedTabs = isKgMode
     ? MAIN_TABS.map(t => (t.id === 'gradebook' ? { ...t, name: 'Progress Book' } : t))
     : MAIN_TABS;
@@ -1637,7 +1686,7 @@ if (userProfile?.isSeniorSuperUser) {
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-2.5 sm:p-6 transition-all duration-300">
         {!isSubjectTeacherMode && activeTab === 'dashboard' && (
           <Dashboard
-            metadata={metadata}
+            metadata={effectiveMetadata}
             institution={institution}
             students={students}
             computedResults={computedResults}
@@ -1652,7 +1701,7 @@ if (userProfile?.isSeniorSuperUser) {
         {!isSubjectTeacherMode && activeTab === 'roster' && (
           <Roster
             students={students}
-            metadata={metadata}
+            metadata={effectiveMetadata}
             onSave={handleSaveRoster}
             isReadOnly={isReadOnly}
           />
@@ -1662,7 +1711,7 @@ if (userProfile?.isSeniorSuperUser) {
             students={students}
             computedResults={computedResults}
             teacherSubjects={teacherSubjects}
-            metadata={metadata}
+            metadata={effectiveMetadata}
             viewingTerm={viewingTerm}
             onSaveParentContacts={handleSaveParentContacts}
             gatewayConfig={smsGatewayConfig}
@@ -1684,7 +1733,7 @@ if (userProfile?.isSeniorSuperUser) {
               gradesStore={grades}
               onSave={handleSaveGrades}
               teacherSubjects={gradebookSubjects}
-              metadata={metadata}
+              metadata={effectiveMetadata}
               isReadOnly={isReadOnly}
             />
           ) : (
@@ -1703,14 +1752,14 @@ if (userProfile?.isSeniorSuperUser) {
             computedResults={computedResults}
             teacherSubjects={teacherSubjects}
             onPrintAnalytics={handlePrintAnalytics}
-            metadata={metadata}
+            metadata={effectiveMetadata}
           />
         )}
         {activeTab === 'trends' && (
           <TrendAnalysis
             termData={termData}
             students={students}
-            metadata={metadata}
+            metadata={effectiveMetadata}
             teacherSubjects={isSubjectTeacherMode ? gradebookSubjects : teacherSubjects}
             allocatedSubjects={isSubjectTeacherMode ? gradebookSubjects : (activeClassEntry?.allocatedSubjects || null)}
             isSubjectTeacherMode={isSubjectTeacherMode}
@@ -1722,13 +1771,13 @@ if (userProfile?.isSeniorSuperUser) {
             gradesStore={grades}
             teacherSubjects={teacherSubjects}
             viewingTerm={viewingTerm}
-            metadata={metadata}
+            metadata={effectiveMetadata}
           />
         )}
         {activeTab === 'reports' && (
           <ReportEditor
             students={students}
-            metadata={metadata}
+            metadata={effectiveMetadata}
             computedResults={computedResults}
             dropLists={dropLists}
             onSave={handleSaveStudentReport}
@@ -1782,25 +1831,27 @@ if (userProfile?.isSeniorSuperUser) {
               <ReportCard
                 key={student.sn}
                 student={student}
-                metadata={metadata}
+                metadata={effectiveMetadata}
                 calculatedScores={computedResults}
                 teacherSubjects={teacherSubjects}
                 currentUser={currentUser}
                 institution={institution}
                 viewingTerm={viewingTerm}
                 pageMode={printPageMode}
+                autoPromotedTo={printPromotionMap?.[student.sn]?.autoPromotedTo || ''}
               />
             ))
           ) : (
             <ReportCard
               student={printSingleStudent}
-              metadata={metadata}
+              metadata={effectiveMetadata}
               calculatedScores={computedResults}
               teacherSubjects={teacherSubjects}
               currentUser={currentUser}
               institution={institution}
               viewingTerm={viewingTerm}
               pageMode={printPageMode}
+              autoPromotedTo={printPromotionMap?.[printSingleStudent?.sn]?.autoPromotedTo || ''}
             />
           )}
         </div>

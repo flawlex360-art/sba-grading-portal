@@ -7,6 +7,7 @@ import {
   getKgProficiencyMeta,
   deriveKgAreaRatingFromIndicators,
 } from '../constants/curriculum.js';
+import { findMatchingStudentAcrossTerm } from './rolloverHelpers.js';
 export { isJhsClass, isKgClass, resolveNextClass, resolveSchoolLevel };
 
 /**
@@ -141,6 +142,7 @@ export function computeKgClassResults(students, gradesStore = {}, learningAreas 
 
       return {
         sn: s.sn,
+        studentId: s.studentId || '',
         name: s.name,
         gender: s.gender || 'U',
         dateOfBirth: s.dateOfBirth || s.dob || '',
@@ -179,6 +181,7 @@ export function computeClassResults(students, gradesStore, subjects, subjectMap,
   const studentScores = students.reduce((acc, s) => {
     acc[s.sn] = {
       sn: s.sn,
+      studentId: s.studentId || '',
       name: s.name,
       gender: s.gender || "U",
       dateOfBirth: s.dateOfBirth || s.dob || '',
@@ -397,7 +400,11 @@ export function computeJhsBeceAggregate(subjectsObj = {}, classSubjectNames = []
  * Computes cumulative promotion recommendation across academic terms
  * with dynamic re-weighting for mid-year admissions.
  * Standard weights: Term 1 = 25% (0.25), Term 2 = 25% (0.25), Term 3 = 50% (0.50).
- * Mid-year dynamic re-weighting: Terms 2 & 3 = 33.3% (0.333) and 66.7% (0.667).
+ * Mid-year dynamic re-weighting:
+ *  - Admitted in Term 2 (T2 + T3): 1/3 (33.3%) Term 2, 2/3 (66.7%) Term 3
+ *  - Admitted in Term 3 (T3 only): 100% Term 3
+ * Matches learners across terms by permanent `studentId` first, then normalized name
+ * (never blindly by mutable S/N) so mid-year alphabetical re-sorting never scrambles scores.
  * For Kindergarten (KG 1 & KG 2), computes developmental readiness transition.
  */
 export function computeCumulativePromotion(termData, currentStudents, subjects, subjectMap, classLevel, options = {}) {
@@ -406,15 +413,16 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
   const resolvedLevel = resolveSchoolLevel(classLevel, options?.level);
   const terms = ['Term 1', 'Term 2', 'Term 3'];
   const nextClass = resolveNextClass(classLevel);
+  const safeSubjects = Array.isArray(subjects) ? subjects : [];
 
   if (resolvedLevel === SCHOOL_LEVELS.KG) {
     const kgTermResults = {};
     terms.forEach((t) => {
-      if (termData && termData[t] && termData[t].students && termData[t].grades) {
+      if (termData && termData[t] && Array.isArray(termData[t].students) && termData[t].students.length > 0 && termData[t].grades) {
         kgTermResults[t] = computeKgClassResults(
           termData[t].students,
           termData[t].grades,
-          subjects,
+          safeSubjects,
           subjectMap
         );
       } else {
@@ -423,26 +431,38 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
     });
 
     return currentStudents.map((student) => {
-      const assessedScores = [];
+      const assessedEntries = [];
       terms.forEach((t) => {
-        const found = kgTermResults[t].find((s) => s.sn === student.sn);
+        const found = findMatchingStudentAcrossTerm(student, kgTermResults[t]);
         if (found && found.readinessScore !== null && found.assessedCount > 0) {
-          assessedScores.push(found.readinessScore);
+          assessedEntries.push({ term: t, score: found.readinessScore, status: found.readinessStatus });
         }
       });
 
       const readinessPct =
-        assessedScores.length > 0
-          ? Math.round((assessedScores.reduce((a, b) => a + b, 0) / assessedScores.length) * 10) / 10
+        assessedEntries.length > 0
+          ? Math.round((assessedEntries.reduce((a, b) => a + b.score, 0) / assessedEntries.length) * 10) / 10
           : null;
       const ready = readinessPct === null || readinessPct >= 35;
+      let readinessStatus = 'Pending Observation';
+      if (readinessPct !== null) {
+        if (readinessPct >= 81.25) readinessStatus = 'Consistently Ready';
+        else if (readinessPct >= 56.25) readinessStatus = 'Progressing Steadily';
+        else if (readinessPct >= 35) readinessStatus = 'Emerging / Guided Practice';
+        else readinessStatus = 'Needs Guided Support';
+      }
 
       return {
         sn: student.sn,
+        studentId: student.studentId || '',
+        name: student.name,
         isKg: true,
         annualScore: readinessPct,
+        termsCounted: assessedEntries.map((e) => e.term),
+        admissionTerm: assessedEntries[0]?.term || null,
+        readinessStatus,
         autoPromotedTo: ready
-          ? `Promoted to ${nextClass}`
+          ? nextClass
           : `Extended Readiness in ${classLevel || 'KG'}`,
         passed: ready,
       };
@@ -450,74 +470,126 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
   }
 
   const termResults = {};
+  const termOfferedSubjects = {};
 
-  terms.forEach(t => {
-    if (termData && termData[t] && termData[t].students && termData[t].grades) {
-      termResults[t] = computeClassResults(
-        termData[t].students,
-        termData[t].grades,
-        subjects,
-        subjectMap
-      );
+  terms.forEach((t) => {
+    const tStudents = termData?.[t]?.students;
+    const tGrades = termData?.[t]?.grades;
+    if (Array.isArray(tStudents) && tStudents.length > 0 && tGrades && typeof tGrades === 'object') {
+      // Detect which active subjects were actually graded/offered in term `t`
+      // so adding a new subject in Term 2/3 never penalizes historical Term 1 averages.
+      const offered = safeSubjects.filter((subName) => {
+        const sheetKey = subjectMap?.[subName] || subName;
+        const sheet = tGrades[sheetKey];
+        if (!sheet || typeof sheet !== 'object') return false;
+        return Object.values(sheet).some(
+          (g) =>
+            g &&
+            (Number(g.gw1) > 0 ||
+              Number(g.test) > 0 ||
+              Number(g.gw2) > 0 ||
+              Number(g.proj) > 0 ||
+              Number(g.exams) > 0)
+        );
+      });
+      const subjectsForTerm = offered.length > 0 ? offered : safeSubjects;
+      termOfferedSubjects[t] = subjectsForTerm;
+      termResults[t] = computeClassResults(tStudents, tGrades, subjectsForTerm, subjectMap, {
+        level: resolvedLevel,
+        classLevel,
+      });
     } else {
+      termOfferedSubjects[t] = [];
       termResults[t] = [];
     }
   });
 
-  return currentStudents.map(student => {
+  const isBeceFinal = /completed|bece/i.test(nextClass);
+
+  return currentStudents.map((student) => {
     const studentTerms = {};
 
-    terms.forEach(t => {
-      const found = termResults[t].find(s => s.sn === student.sn);
-      if (found) {
-        const numSubjects = subjects.length || 1;
-        const termPercentage = found.overallTotal / numSubjects;
-        const termGrades = termData?.[t]?.grades || {};
-        const hasScores = Object.values(termGrades).some(sheet => {
-          const g = sheet[student.sn];
-          return g && (g.gw1 || g.test || g.gw2 || g.proj || g.exams);
-        });
+    terms.forEach((t) => {
+      const found = findMatchingStudentAcrossTerm(student, termResults[t]);
+      if (!found) return;
 
-        if (hasScores || termResults[t].length > 0) {
-          studentTerms[t] = termPercentage;
-        }
+      const subjectsForTerm = termOfferedSubjects[t] || [];
+      if (subjectsForTerm.length === 0) return;
+
+      const termGrades = termData?.[t]?.grades || {};
+      const hasScores = subjectsForTerm.some((subName) => {
+        const sheetKey = subjectMap?.[subName] || subName;
+        const g = termGrades[sheetKey]?.[found.sn];
+        return (
+          g &&
+          (Number(g.gw1) > 0 ||
+            Number(g.test) > 0 ||
+            Number(g.gw2) > 0 ||
+            Number(g.proj) > 0 ||
+            Number(g.exams) > 0)
+        );
+      });
+
+      if (hasScores) {
+        const termPercentage = found.overallTotal / subjectsForTerm.length;
+        studentTerms[t] = termPercentage;
       }
     });
 
     const availableTerms = Object.keys(studentTerms);
-    let annualScore = 0;
+    let annualScore = null;
+    let weightLabel = '';
 
-    // Dynamic re-weighting based on available terms
+    // Exact proportional re-weighting of standard 25% / 25% / 50% weights
     if (availableTerms.includes('Term 1') && availableTerms.includes('Term 2') && availableTerms.includes('Term 3')) {
-      // Standard: 25% (0.25) Term 1, 25% (0.25) Term 2, 50% (0.50) Term 3
-      annualScore = (0.25 * studentTerms['Term 1']) + (0.25 * studentTerms['Term 2']) + (0.50 * studentTerms['Term 3']);
+      annualScore = 0.25 * studentTerms['Term 1'] + 0.25 * studentTerms['Term 2'] + 0.50 * studentTerms['Term 3'];
+      weightLabel = 'T1+T2+T3';
     } else if (availableTerms.includes('Term 2') && availableTerms.includes('Term 3')) {
-      // Mid-year admission in Term 2: 33.3% Term 2, 66.7% Term 3
-      annualScore = (0.333 * studentTerms['Term 2']) + (0.667 * studentTerms['Term 3']);
+      // Mid-year admission in Term 2: 25/(25+50) = 1/3 (33.3%), 50/(25+50) = 2/3 (66.7%)
+      annualScore = (1 / 3) * studentTerms['Term 2'] + (2 / 3) * studentTerms['Term 3'];
+      weightLabel = 'T2+T3';
     } else if (availableTerms.includes('Term 1') && availableTerms.includes('Term 3')) {
-      // 33.3% Term 1, 66.7% Term 3
-      annualScore = (0.333 * studentTerms['Term 1']) + (0.667 * studentTerms['Term 3']);
+      annualScore = (1 / 3) * studentTerms['Term 1'] + (2 / 3) * studentTerms['Term 3'];
+      weightLabel = 'T1+T3';
     } else if (availableTerms.includes('Term 1') && availableTerms.includes('Term 2')) {
-      // 50% Term 1, 50% Term 2
-      annualScore = (0.50 * studentTerms['Term 1']) + (0.50 * studentTerms['Term 2']);
+      annualScore = 0.50 * studentTerms['Term 1'] + 0.50 * studentTerms['Term 2'];
+      weightLabel = 'T1+T2';
     } else if (availableTerms.length === 1) {
       // Single term (e.g. admitted in Term 3 only): 100% weight
       annualScore = studentTerms[availableTerms[0]];
-    } else {
-      annualScore = 0;
+      weightLabel = availableTerms[0].replace('Term ', 'T') + ' only';
+    }
+
+    if (annualScore === null) {
+      return {
+        sn: student.sn,
+        studentId: student.studentId || '',
+        name: student.name,
+        annualScore: null,
+        termsCounted: [],
+        admissionTerm: null,
+        weightLabel: '',
+        autoPromotedTo: '',
+        passed: null,
+      };
     }
 
     annualScore = Math.round(annualScore * 10) / 10;
     const passed = annualScore >= PROMOTION_THRESHOLD;
     const autoPromotedTo = passed
-      ? `Promoted to ${nextClass}`
-      : `To Repeat ${classLevel || 'current class'}`;
+      ? (isBeceFinal ? 'Completed / BECE' : nextClass)
+      : `Repeat ${classLevel || 'current class'}`;
 
     return {
       sn: student.sn,
+      studentId: student.studentId || '',
+      name: student.name,
       annualScore,
+      termsCounted: availableTerms,
+      admissionTerm: availableTerms[0] || null,
+      weightLabel,
       autoPromotedTo,
-      passed
+      passed,
     };
   });
 }

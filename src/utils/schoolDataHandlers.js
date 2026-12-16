@@ -675,17 +675,38 @@ export function buildClassTermMetadata({ classData, selectedTeacher, institution
   const baseMeta =
     classData?.metadata && typeof classData.metadata === 'object' ? classData.metadata : {};
   const resolvedMeta = applyDefaultTermSettings(baseMeta, institution);
-  const academicYear = resolvedMeta.academicYear || resolvedMeta.year || institution?.academicYear || '';
+  const currentActiveTerm = institution?.activeTerm || classData?.activeTerm || 'Term 1';
+  const targetTerm = selectedTerm || resolvedMeta.term || currentActiveTerm;
+  const historicalTermMeta =
+    targetTerm !== currentActiveTerm &&
+    classData?.terms?.[targetTerm]?.meta &&
+    typeof classData.terms[targetTerm].meta === 'object'
+      ? classData.terms[targetTerm].meta
+      : null;
+
+  const academicYear =
+    historicalTermMeta?.academicYear ||
+    resolvedMeta.academicYear ||
+    resolvedMeta.year ||
+    institution?.academicYear ||
+    '';
   const classLevel = resolvedMeta.classLevel || selectedTeacher?.assignedClass || '';
   return {
     ...resolvedMeta,
+    ...(historicalTermMeta
+      ? {
+          date: historicalTermMeta.date || resolvedMeta.date,
+          nextTermBegins: historicalTermMeta.nextTermBegins || resolvedMeta.nextTermBegins,
+          timesOpen: Number(historicalTermMeta.timesOpen) > 0 ? Number(historicalTermMeta.timesOpen) : resolvedMeta.timesOpen,
+        }
+      : {}),
     schoolName: institution?.schoolName || resolvedMeta.schoolName || '',
-    headTeacherName: resolveHeadTeacherName(institution, resolvedMeta),
+    headTeacherName: historicalTermMeta?.headTeacherName || resolveHeadTeacherName(institution, resolvedMeta),
     academicYear,
     year: resolvedMeta.year || academicYear,
     classLevel,
     level: resolveSchoolLevel(classLevel, selectedTeacher?.level || resolvedMeta.level),
-    term: selectedTerm || resolvedMeta.term || 'Term 1',
+    term: targetTerm,
   };
 }
 

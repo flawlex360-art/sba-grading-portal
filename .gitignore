@@ -39,6 +39,7 @@ backup.log
 data/
 data/db.json
 data/*.json
+backups/
 
 # Internal Administrative, Destructive & Backup Automation Scripts
 scripts/
