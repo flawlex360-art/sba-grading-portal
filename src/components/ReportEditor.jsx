@@ -10,7 +10,16 @@ import {
   getDefaultSubjectsListForLevel,
   resolveSchoolLevel,
 } from '../constants/curriculum';
-import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
+import {
+  DEFAULT_CONDUCT,
+  DEFAULT_INTEREST,
+  DEFAULT_REMARKS,
+  KG_CONDUCT,
+  KG_INTEREST,
+  KG_REMARKS,
+  KG_CLASSES_DROPLIST,
+  mergeDropListOptions,
+} from '../constants/dropList';
 import {
   DEFAULT_TIMES_OPEN,
   REPORT_PRINT_MODES,
@@ -273,18 +282,19 @@ export default function ReportEditor({
     ...(isKgMode ? { socialHabits } : {}),
   } : null;
 
-  const effectiveConductList =
-    Array.isArray(dropLists?.conduct) && dropLists.conduct.length > 0
-      ? dropLists.conduct
-      : (isKgMode ? KG_CONDUCT : []);
-  const effectiveInterestList =
-    Array.isArray(dropLists?.interest) && dropLists.interest.length > 0
-      ? dropLists.interest
-      : (isKgMode ? KG_INTEREST : []);
-  const effectiveRemarksList =
-    Array.isArray(dropLists?.remarks) && dropLists.remarks.length > 0
-      ? dropLists.remarks
-      : (isKgMode ? KG_REMARKS : []);
+  const effectiveConductList = mergeDropListOptions(
+    dropLists?.conduct,
+    isKgMode ? KG_CONDUCT : DEFAULT_CONDUCT
+  );
+  const effectiveInterestList = mergeDropListOptions(
+    dropLists?.interest,
+    isKgMode ? KG_INTEREST : DEFAULT_INTEREST
+  );
+  const effectiveRemarksList = mergeDropListOptions(
+    dropLists?.remarks,
+    isKgMode ? KG_REMARKS : DEFAULT_REMARKS,
+    dropLists?.remark
+  );
   const effectiveClassOptions =
     Array.isArray(dropLists?.classes) && dropLists.classes.length > 0
       ? dropLists.classes

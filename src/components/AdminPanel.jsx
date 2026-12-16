@@ -31,7 +31,15 @@ import {
   getDefaultSubjectsListForLevel,
   getInitialSelectedSubjectKeysForLevel,
 } from '../constants/curriculum';
-import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
+import {
+  DEFAULT_CONDUCT,
+  DEFAULT_INTEREST,
+  DEFAULT_REMARKS,
+  KG_CONDUCT,
+  KG_INTEREST,
+  KG_REMARKS,
+  KG_CLASSES_DROPLIST,
+} from '../constants/dropList';
 import {
   normalizeTermKey,
   termKeyToMetadataWord,
@@ -692,27 +700,9 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
         "Term 3": { grades: {}, students: [], rosterVersion: 0 },
       },
       dropLists: {
-        conduct: isKg ? [...KG_CONDUCT] : [
-          "Respectful and cooperative",
-          "Disciplined and focused",
-          "Regular and punctual",
-          "Shows leadership potential",
-          "Needs to improve focus"
-        ],
-        interest: isKg ? [...KG_INTEREST] : [
-          "Reading and research",
-          "Sports and athletics",
-          "Creative Arts and music",
-          "Gardening and agriculture",
-          "Information Technology"
-        ],
-        remarks: isKg ? [...KG_REMARKS] : [
-          "Excellent performance. Keep it up!",
-          "A very good student. Well done.",
-          "Good progress made. Work harder.",
-          "Fair performance. Needs more effort.",
-          "Can do better with regular study."
-        ],
+        conduct: isKg ? [...KG_CONDUCT] : [...DEFAULT_CONDUCT],
+        interest: isKg ? [...KG_INTEREST] : [...DEFAULT_INTEREST],
+        remarks: isKg ? [...KG_REMARKS] : [...DEFAULT_REMARKS],
         classes: isKg
           ? [...KG_CLASSES_DROPLIST]
           : isPrimary

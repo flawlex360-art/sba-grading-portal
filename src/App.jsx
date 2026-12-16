@@ -20,7 +20,15 @@ import { exportYearlyData } from './utils/excelExport';
 import TrendAnalysis from './components/TrendAnalysis';
 import { computeClassResults } from './utils/calculations';
 import { SCHOOL_LEVELS, DEFAULT_KG_SUBJECT_MAP, filterActiveSubjectsForLevel, resolveSchoolLevel, isJhsClass } from './constants/curriculum';
-import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from './constants/dropList';
+import {
+  DEFAULT_CONDUCT,
+  DEFAULT_INTEREST,
+  DEFAULT_REMARKS,
+  KG_CONDUCT,
+  KG_INTEREST,
+  KG_REMARKS,
+  KG_CLASSES_DROPLIST,
+} from './constants/dropList';
 import { DEFAULT_MNOTIFY_SENDER_ID, normalizeSmsSenderId } from './utils/mnotifyHelpers';
 import {
   parseReportTokenFromPathname,
@@ -746,10 +754,9 @@ export default function App() {
                 classes: [...KG_CLASSES_DROPLIST],
               }
             : {
-                conduct: ["Respectful", "Attentive", "Polite", "Helpful", "Confident", "Friendly"],
-                interest: ["Reading novels", "Sports", "Creative Arts", "Music", "Gardening"],
-                attitude: ["Hardworking", "Cooperative", "Obedient", "Punctual", "Sociable"],
-                remark: ["Keep it up", "Good performance", "Can do better", "Needs to pay more attention in class", "Highly motivated"]
+                conduct: [...DEFAULT_CONDUCT],
+                interest: [...DEFAULT_INTEREST],
+                remarks: [...DEFAULT_REMARKS],
               };
           if (!isSubTeacherForThisClass) {
             setDoc(docRef, { dropLists: loadedDropLists }, { merge: true }).catch(console.error);
@@ -831,60 +838,9 @@ export default function App() {
           },
           activeTerm: activeInstTerm || "Term 1",
           dropLists: {
-            conduct: isKgInit ? [...KG_CONDUCT] : [
-              "Respectful and cooperative",
-              "Disciplined and focused",
-              "Regular and punctual",
-              "Shows leadership potential",
-              "Needs to improve focus",
-              "Well-behaved and attentive",
-              "Polite and hardworking",
-              "Demonstrates excellent behavior",
-              "Quiet but observant",
-              "Easily distracted in class",
-              "Needs to be more respectful",
-              "Playful but intelligent",
-              "Participates actively in class",
-              "Always eager to help others",
-              "Needs constant supervision"
-            ],
-            interest: isKgInit ? [...KG_INTEREST] : [
-              "Reading novels",
-              "Researching topics",
-              "Sports",
-              "Creative Arts",
-              "Music",
-              "Gardening",
-              "Information Technology",
-              "Drawing",
-              "Painting",
-              "Public speaking",
-              "Debating",
-              "Science experiments",
-              "Solving mathematics problems",
-              "Cultural dancing",
-              "Drama",
-              "Handiwork",
-              "Crafts",
-              "Helping peers",
-              "Teaching",
-              "Writing",
-              "Storytelling"
-            ],
-            remarks: isKgInit ? [...KG_REMARKS] : [
-              "Excellent performance. Keep it up!",
-              "A very good student. Well done.",
-              "Good progress made. Work harder.",
-              "Fair performance. Needs more effort.",
-              "Can do better with regular study.",
-              "Outstanding academic performance.",
-              "Shows great potential for improvement.",
-              "Satisfactory performance, but capable of more.",
-              "Needs to pay more attention in class.",
-              "Must improve upon current academic standing.",
-              "Highly motivated and dedicated learner.",
-              "A promising student with a bright future."
-            ],
+            conduct: isKgInit ? [...KG_CONDUCT] : [...DEFAULT_CONDUCT],
+            interest: isKgInit ? [...KG_INTEREST] : [...DEFAULT_INTEREST],
+            remarks: isKgInit ? [...KG_REMARKS] : [...DEFAULT_REMARKS],
             classes: isKgInit
               ? [...KG_CLASSES_DROPLIST]
               : [

@@ -19,7 +19,15 @@ import {
   getKgIndicatorsForArea,
   deriveKgAreaRatingFromIndicators,
 } from '../constants/curriculum';
-import { KG_CONDUCT, KG_INTEREST, KG_REMARKS, KG_CLASSES_DROPLIST } from '../constants/dropList';
+import {
+  DEFAULT_CONDUCT,
+  DEFAULT_INTEREST,
+  DEFAULT_REMARKS,
+  KG_CONDUCT,
+  KG_INTEREST,
+  KG_REMARKS,
+  KG_CLASSES_DROPLIST,
+} from '../constants/dropList';
 import {
   buildTeacherSubjectInfo,
   applyDefaultTermSettings,
@@ -360,10 +368,9 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                 classes: [...KG_CLASSES_DROPLIST],
               }
             : {
-                conduct: ["Very Good", "Good", "Excellent", "Satisfactory", "Needs Improvement", "Respectful", "Attentive", "Polite", "Helpful", "Friendly"],
-                interest: ["Reading novels", "Researching topics", "Sports", "Creative Arts", "Music", "Gardening", "Information Technology", "Drawing", "Painting", "Public speaking", "Debating", "Science experiments", "Solving mathematics problems", "Cultural dancing", "Drama"],
-                attitude: ["Hardworking", "Cooperative", "Obedient", "Punctual", "Sociable", "Respectful", "Confident", "Diligent", "Responsible", "Disciplined"],
-                remark: ["An excellent student! Keep it up.", "Good performance. Can do better.", "Hardworking and committed learner.", "Good progress made. Work harder.", "Needs to pay more attention in class.", "Must improve upon current academic standing.", "Highly motivated and dedicated learner.", "A promising student with a bright future."],
+                conduct: [...DEFAULT_CONDUCT],
+                interest: [...DEFAULT_INTEREST],
+                remarks: [...DEFAULT_REMARKS],
                 classes: ["BS. 1", "BS. 2", "BS. 3", "BS. 4", "BS. 5", "BS. 6", "BS. 7", "BS. 8", "BS. 9"]
               }
         };
