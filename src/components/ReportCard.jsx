@@ -342,101 +342,103 @@ export default function ReportCard({ student, metadata, calculatedScores, teache
       {/* PAGE 2: Grading Interpretation, Academic Advisory & Acknowledgment  */}
       {/* =================================================================== */}
       <div className="print-page-break">
-        <div className="report-page-section bg-white text-black p-7 border border-zinc-200 shadow-lg min-h-[960px] flex flex-col justify-between gap-4">
-          <ReportContinuationHeader
-            schoolName={metadata.schoolName}
-            district={metadata.district}
-            sectionTitle="Grading Interpretation & Parent Academic Advisory"
-            studentName={student.name}
-            classLevel={metadata.classLevel}
-            displayTerm={displayTerm}
-          />
+        <div className="report-page-section report-page-2 bg-white text-black p-5 border border-zinc-200 shadow-lg min-h-[940px] flex flex-col justify-between gap-2 text-[9pt] leading-snug">
+          <div className="space-y-2.5">
+            <ReportContinuationHeader
+              schoolName={metadata.schoolName}
+              district={metadata.district}
+              sectionTitle="Grading Interpretation & Parent Academic Advisory"
+              studentName={student.name}
+              classLevel={metadata.classLevel}
+              displayTerm={displayTerm}
+            />
 
-          {/* 7. Grading Interpretation Table (Starts Page 2 cleanly) */}
-          <div className="break-inside-avoid space-y-2">
-            <span className="text-[14px] font-bold uppercase text-black block tracking-wide">
-              Grading Interpretation
-            </span>
-            <div className="w-full px-[1px]">
-              <table className="report-card-table grading-key-table w-full table-fixed text-left text-[13.5px] border-collapse border-[1.5px] border-black">
-                <thead className="bg-zinc-100 text-black font-bold uppercase text-[11.5px]">
-                  <tr>
-                    <th className="border border-black px-3 py-1.5 w-[32%]">Score Range</th>
-                    <th className="border border-black px-3 py-1.5 text-center w-[20%]">Grade</th>
-                    <th className="border border-black px-3 py-1.5 w-[48%]">Interpretation</th>
-                  </tr>
-                </thead>
-                <tbody className="text-black font-medium">
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">90 - 100</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">1</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Highest</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">80 - 89</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">2</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Higher</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">70 - 79</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">3</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">High</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">60 - 69</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">4</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">High Average</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">55 - 59</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">5</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Average</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">50 - 54</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">6</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Low Average</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">40 - 49</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">7</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Low</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">35 - 39</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">8</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Lower</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-black px-3 py-1.5">0 - 34</td>
-                    <td className="border border-black px-3 py-1.5 text-center font-bold">9</td>
-                    <td className="border border-black px-3 py-1.5 font-semibold">Lowest</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* 8. PARENT / GUARDIAN ACADEMIC ADVISORY */}
-          <div className="break-inside-avoid space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-1.5">
-              <span className="text-[14px] font-bold uppercase text-black tracking-wide">
-                Parent / Guardian Academic Advisory
+            {/* 7. Grading Interpretation Table (Starts Page 2 cleanly) */}
+            <div className="break-inside-avoid space-y-1">
+              <span className="text-[9pt] font-bold uppercase text-black block tracking-wide">
+                Grading Interpretation
               </span>
-              <span className="text-[11.5px] font-bold text-zinc-700 uppercase">
-                {advisoryInfo.diagnosticSubtitle}
-              </span>
+              <div className="w-full px-[1px]">
+                <table className="report-card-table grading-key-table w-full table-fixed text-left text-[9pt] leading-tight border-collapse border-[1.5px] border-black">
+                  <thead className="bg-zinc-100 text-black font-bold uppercase text-[9pt]">
+                    <tr>
+                      <th className="border border-black px-2 py-0.5 w-[32%]">Score Range</th>
+                      <th className="border border-black px-2 py-0.5 text-center w-[20%]">Grade</th>
+                      <th className="border border-black px-2 py-0.5 w-[48%]">Interpretation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-black font-medium">
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">90 - 100</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">1</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Highest</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">80 - 89</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">2</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Higher</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">70 - 79</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">3</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">High</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">60 - 69</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">4</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">High Average</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">55 - 59</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">5</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Average</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">50 - 54</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">6</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Low Average</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">40 - 49</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">7</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Low</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">35 - 39</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">8</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Lower</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2 py-[2.5px]">0 - 34</td>
+                      <td className="border border-black px-2 py-[2.5px] text-center font-bold">9</td>
+                      <td className="border border-black px-2 py-[2.5px] font-semibold">Lowest</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            <div className="bg-zinc-50 border border-zinc-500 rounded p-4 text-[14px] leading-[1.6] text-black">
-              <div className="whitespace-pre-line font-normal">{advisoryNote}</div>
+            {/* 8. PARENT / GUARDIAN ACADEMIC ADVISORY */}
+            <div className="break-inside-avoid space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-black pb-0.5">
+                <span className="text-[9pt] font-bold uppercase text-black tracking-wide">
+                  Parent / Guardian Academic Advisory
+                </span>
+                <span className="text-[8.5pt] font-bold text-zinc-700 uppercase">
+                  {advisoryInfo.diagnosticSubtitle}
+                </span>
+              </div>
+
+              <div className="bg-zinc-50 border border-zinc-500 rounded p-2.5 text-[9pt] leading-[1.35] text-black">
+                <div className="whitespace-pre-line font-normal">{advisoryNote}</div>
+              </div>
             </div>
+
+            <ParentAcknowledgmentSlip
+              statementText={'"I have reviewed my ward\'s terminal performance, conduct, and recommendations above."'}
+              returnToLabel="class teacher"
+            />
           </div>
-
-          <ParentAcknowledgmentSlip
-            statementText={'"I have reviewed my ward\'s terminal performance, conduct, and recommendations above."'}
-            returnToLabel="class teacher"
-          />
 
           <ReportPageFooter pageNum={2} totalPages={2} />
         </div>

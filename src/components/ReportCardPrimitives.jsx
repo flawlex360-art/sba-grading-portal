@@ -45,28 +45,28 @@ export function ReportContinuationHeader({
   displayTerm,
 }) {
   return (
-    <div className="border-b-2 border-black pb-2 space-y-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <h2 className="text-[15px] font-bold uppercase tracking-wide text-black leading-tight">
+    <div className="border-b-[1.5px] border-black pb-1 space-y-0.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+        <div className="flex flex-wrap items-baseline gap-1.5">
+          <h2 className="text-[9.5pt] font-bold uppercase tracking-wide text-black leading-tight">
             {schoolName}
           </h2>
           {district && (
-            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-zinc-700">
+            <span className="text-[8.5pt] font-semibold uppercase tracking-wider text-zinc-700">
               &bull; {district}
             </span>
           )}
         </div>
-        <div className="text-[12px] font-bold uppercase tracking-wider text-black">
+        <div className="text-[9pt] font-bold uppercase tracking-wider text-black">
           {classLevel ? `${classLevel} • ` : ''}Term: {displayTerm}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1 border-t border-zinc-300">
-        <span className="text-[12.5px] font-bold uppercase tracking-widest text-black">
+      <div className="flex flex-wrap items-baseline justify-between gap-1.5 pt-0.5 border-t border-zinc-300">
+        <span className="text-[9pt] font-bold uppercase tracking-wider text-black">
           {sectionTitle}
         </span>
-        <span className="text-[13.5px] font-bold uppercase text-black">
+        <span className="text-[9pt] font-bold uppercase text-black">
           Learner: {studentName}
         </span>
       </div>
@@ -176,11 +176,14 @@ export function ReportSignaturesBlock({
  */
 export function ReportPageFooter({ pageNum, totalPages = 2 }) {
   const showAttribution = pageNum !== 1;
+  const isPage2 = pageNum === 2;
   return (
     <div
       className={`flex items-center ${
         showAttribution ? 'justify-between' : 'justify-end'
-      } text-[10.5px] text-zinc-700 mt-1.5 border-t border-zinc-300 pt-1 italic`}
+      } ${
+        isPage2 ? 'text-[8.5pt] mt-1 pt-0.5' : 'text-[10.5px] mt-1.5 pt-1'
+      } text-zinc-700 border-t border-zinc-300 italic`}
     >
       {showAttribution && <span>Madifor Technologies (0592664865)</span>}
       <span className="font-semibold not-italic text-black">
@@ -195,41 +198,41 @@ export function ReportPageFooter({ pageNum, totalPages = 2 }) {
  */
 export function ParentAcknowledgmentSlip({ statementText, returnToLabel = 'class teacher' }) {
   return (
-    <div className="border-[1.5px] border-black rounded p-4 bg-white break-inside-avoid space-y-3.5">
-      <div className="flex flex-wrap justify-between items-baseline gap-2 border-b border-zinc-300 pb-1.5">
-        <span className="text-[13.5px] font-bold uppercase text-black tracking-wide">
+    <div className="border border-black rounded p-2.5 bg-white break-inside-avoid space-y-1.5 text-[9pt] leading-tight">
+      <div className="flex flex-wrap justify-between items-baseline gap-1.5 border-b border-zinc-300 pb-1">
+        <span className="text-[9pt] font-bold uppercase text-black tracking-wide">
           Parent / Guardian Acknowledgment Slip
         </span>
-        <span className="text-[11px] text-zinc-700 italic">
+        <span className="text-[8.5pt] text-zinc-700 italic">
           Please sign and return copy to {returnToLabel}
         </span>
       </div>
 
-      <p className="text-[13.5px] text-black italic leading-snug">{statementText}</p>
+      <p className="text-[9pt] text-black italic leading-snug">{statementText}</p>
 
-      <div className="space-y-2">
-        <span className="text-[11.5px] font-bold uppercase text-black block tracking-wide">
+      <div className="space-y-0.5">
+        <span className="text-[8.5pt] font-bold uppercase text-black block tracking-wide">
           Parent / Guardian Comment (Optional):
         </span>
-        <div className="border-b border-zinc-400 h-6" />
+        <div className="border-b border-zinc-400 h-4" />
       </div>
 
-      <div className="grid grid-cols-3 gap-6 text-[12px] pt-5">
+      <div className="grid grid-cols-3 gap-4 text-[9pt] pt-3">
         <div>
           <div className="border-b border-black pb-0.5" />
-          <span className="text-[11px] uppercase font-bold text-black block mt-1">
+          <span className="text-[8.5pt] uppercase font-bold text-black block mt-0.5">
             Parent / Guardian Name
           </span>
         </div>
         <div>
           <div className="border-b border-black pb-0.5" />
-          <span className="text-[11px] uppercase font-bold text-black block mt-1">
+          <span className="text-[8.5pt] uppercase font-bold text-black block mt-0.5">
             Signature
           </span>
         </div>
         <div>
           <div className="border-b border-black pb-0.5" />
-          <span className="text-[11px] uppercase font-bold text-black block mt-1">Date</span>
+          <span className="text-[8.5pt] uppercase font-bold text-black block mt-0.5">Date</span>
         </div>
       </div>
     </div>

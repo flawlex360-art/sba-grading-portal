@@ -295,63 +295,65 @@ export default function KgReportCard({
       {/* PAGE 2: NaCCA Proficiency Key, Home Advisory & Acknowledgment Slip  */}
       {/* =================================================================== */}
       <div className="print-page-break">
-        <div className="report-page-section bg-white text-black p-7 border border-zinc-200 shadow-lg min-h-[960px] flex flex-col justify-between gap-5">
-          <ReportContinuationHeader
-            schoolName={metadata.schoolName}
-            district={metadata.district}
-            sectionTitle="Developmental Proficiency Key & Early Learning Advisory"
-            studentName={student.name}
-            classLevel={metadata.classLevel}
-            displayTerm={displayTerm}
-          />
+        <div className="report-page-section report-page-2 bg-white text-black p-5 border border-zinc-200 shadow-lg min-h-[940px] flex flex-col justify-between gap-2 text-[9pt] leading-snug">
+          <div className="space-y-2.5">
+            <ReportContinuationHeader
+              schoolName={metadata.schoolName}
+              district={metadata.district}
+              sectionTitle="Developmental Proficiency Key & Early Learning Advisory"
+              studentName={student.name}
+              classLevel={metadata.classLevel}
+              displayTerm={displayTerm}
+            />
 
-          {/* 7. NaCCA 4-Tier Developmental Scale Key (Starts Page 2 cleanly) */}
-          <div className="break-inside-avoid space-y-2.5">
-            <span className="text-[14px] font-bold uppercase text-black block tracking-wide">
-              NaCCA Kindergarten Developmental Proficiency Key
-            </span>
-            <div className="w-full px-[1px]">
-              <table className="report-card-table grading-key-table w-full table-fixed text-left text-[13.5px] border-collapse border-[1.5px] border-black">
-                <thead className="bg-zinc-100 text-black font-bold uppercase text-[11.5px]">
-                  <tr>
-                    <th className="border border-black px-3 py-2 w-[16%] text-center">Code</th>
-                    <th className="border border-black px-3 py-2 w-[26%]">Level</th>
-                    <th className="border border-black px-3 py-2 w-[58%]">Descriptor</th>
-                  </tr>
-                </thead>
-                <tbody className="text-black font-medium">
-                  {KG_PROFICIENCY_SCALE.map((tier) => (
-                    <tr key={tier.code}>
-                      <td className="border border-black px-3 py-2 text-center font-bold">{tier.code}</td>
-                      <td className="border border-black px-3 py-2 font-semibold">{tier.label}</td>
-                      <td className="border border-black px-3 py-2 leading-snug">{tier.description}</td>
+            {/* 7. NaCCA 4-Tier Developmental Scale Key (Starts Page 2 cleanly) */}
+            <div className="break-inside-avoid space-y-1">
+              <span className="text-[9pt] font-bold uppercase text-black block tracking-wide">
+                NaCCA Kindergarten Developmental Proficiency Key
+              </span>
+              <div className="w-full px-[1px]">
+                <table className="report-card-table grading-key-table w-full table-fixed text-left text-[9pt] leading-tight border-collapse border-[1.5px] border-black">
+                  <thead className="bg-zinc-100 text-black font-bold uppercase text-[9pt]">
+                    <tr>
+                      <th className="border border-black px-2 py-0.5 w-[16%] text-center">Code</th>
+                      <th className="border border-black px-2 py-0.5 w-[26%]">Level</th>
+                      <th className="border border-black px-2 py-0.5 w-[58%]">Descriptor</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="text-black font-medium">
+                    {KG_PROFICIENCY_SCALE.map((tier) => (
+                      <tr key={tier.code}>
+                        <td className="border border-black px-2 py-[3px] text-center font-bold">{tier.code}</td>
+                        <td className="border border-black px-2 py-[3px] font-semibold">{tier.label}</td>
+                        <td className="border border-black px-2 py-[3px] leading-tight">{tier.description}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
+
+            {/* 8. Early Learning Home Advisory */}
+            <div className="break-inside-avoid space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-black pb-0.5">
+                <span className="text-[9pt] font-bold uppercase text-black tracking-wide">
+                  Early Learning Home Advisory
+                </span>
+                <span className="text-[8.5pt] font-bold text-zinc-700 uppercase">
+                  {advisoryInfo.diagnosticSubtitle}
+                </span>
+              </div>
+
+              <div className="bg-zinc-50 border border-zinc-500 rounded p-2.5 text-[9pt] leading-[1.35] text-black">
+                <div className="whitespace-pre-line font-normal">{advisoryNote}</div>
+              </div>
+            </div>
+
+            <ParentAcknowledgmentSlip
+              statementText={'"I have reviewed my ward\'s Kindergarten developmental report and home play activities above."'}
+              returnToLabel="class facilitator"
+            />
           </div>
-
-          {/* 8. Early Learning Home Advisory */}
-          <div className="break-inside-avoid space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-1.5">
-              <span className="text-[14px] font-bold uppercase text-black tracking-wide">
-                Early Learning Home Advisory
-              </span>
-              <span className="text-[11.5px] font-bold text-zinc-700 uppercase">
-                {advisoryInfo.diagnosticSubtitle}
-              </span>
-            </div>
-
-            <div className="bg-zinc-50 border border-zinc-500 rounded p-4 text-[14px] leading-[1.65] text-black">
-              <div className="whitespace-pre-line font-normal">{advisoryNote}</div>
-            </div>
-          </div>
-
-          <ParentAcknowledgmentSlip
-            statementText={'"I have reviewed my ward\'s Kindergarten developmental report and home play activities above."'}
-            returnToLabel="class facilitator"
-          />
 
           <ReportPageFooter pageNum={2} totalPages={2} />
         </div>
