@@ -73,6 +73,58 @@ export const SBA_SMS_TEMPLATES = [
   },
 ];
 
+export const BECE_MOCK_SMS_TEMPLATES = [
+  {
+    id: 'mock_report',
+    label: 'Mock Report & Link',
+    category: 'Mock Results',
+    description: 'Sends BECE Aggregate, Standing, Position & clickable 30-day online report card link',
+    body: 'Dear {parent_name}, {student_name} Basic 9 {mock_name}: Agg {aggregate} ({standing}), Score {total_score}, Pos {position}. Report: {report_link} - {school_name}',
+  },
+  {
+    id: 'mock_pta',
+    label: 'PTA / Parent Meeting',
+    category: 'General Notice',
+    description: 'Invite Basic 9 parents to a PTA meeting or BECE readiness briefing',
+    body: "Dear {parent_name}, kindly attend our Basic 9 Parents Meeting on [Date] at [Time] regarding {student_name}'s BECE preparation. Your presence is essential. - {school_name}",
+  },
+  {
+    id: 'mock_remedial',
+    label: 'Remedial / BECE Clinic',
+    category: 'General Notice',
+    description: 'Notify parents about extra classes, Saturday clinic, or vacation lessons',
+    body: 'Dear {parent_name}, {student_name} is scheduled for Basic 9 BECE Intensive Clinic on [Day/Date] from [Time] at school. Please ensure punctual attendance. - {school_name}',
+  },
+  {
+    id: 'mock_core_focus',
+    label: 'Core Subjects Support',
+    category: 'Academic Follow-Up',
+    description: 'Share English, Maths & Science mock scores for targeted revision at home',
+    body: 'Dear {parent_name}, {student_name} scored Agg {aggregate} in Basic 9 {mock_name} (Eng:{english_score}%, Maths:{maths_score}%, Sci:{science_score}%). Kindly supervise daily home revision. - {school_name}',
+  },
+  {
+    id: 'mock_schedule',
+    label: 'Upcoming Mock Notice',
+    category: 'General Notice',
+    description: 'Remind parents of upcoming mock exam dates and reporting instructions',
+    body: 'Dear {parent_name}, kindly be informed that Basic 9 {mock_name} begins on [Date]. Please ensure {student_name} reports early with all writing materials. - {school_name}',
+  },
+  {
+    id: 'mock_fees',
+    label: 'BECE / Mock Fee Notice',
+    category: 'General Notice',
+    description: 'Send a polite reminder for Basic 9 mock or BECE registration fees',
+    body: "Dear {parent_name}, kindly settle {student_name}'s Basic 9 BECE / Mock fee commitment on or before [Date]. Contact the Headmaster for enquiries. - {school_name}",
+  },
+  {
+    id: 'mock_custom',
+    label: 'Custom Message',
+    category: 'Custom Broadcast',
+    description: 'Write any custom message to all or selected Basic 9 parents',
+    body: 'Dear {parent_name}, kindly be informed regarding {student_name} (Basic 9):  - {school_name}',
+  },
+];
+
 /**
  * Normalizes a Ghanaian telephone number to international 233XXXXXXXXX format.
  */
@@ -222,9 +274,11 @@ export function interpolateSmsTemplate(template, context = {}) {
     '{student_name}': studentDisplay,
     '{class}': context.className || 'Class',
     '{term}': context.term || 'Term 1',
+    '{mock_name}': String(context.mockName || context.term || 'Mock 1').trim() || 'Mock 1',
     '{total_score}': cleanScore(context.totalScore),
     '{average}': cleanScore(context.average),
     '{aggregate}': cleanAggregate(context.aggregate),
+    '{standing}': String(context.standing || '-').trim() || '-',
     '{position}': context.position || '-',
     '{maths_score}': cleanScore(context.mathsScore),
     '{science_score}': cleanScore(context.scienceScore),
@@ -401,9 +455,11 @@ export async function dispatchParentSmsBatch({
       studentName: rec.name,
       className: metadata?.classLevel || rec.className || 'Class',
       term: viewingTerm || metadata?.term || 'Term 1',
+      mockName: metadata?.mockName || viewingTerm || metadata?.term || 'Mock 1',
       totalScore: rec.overallTotal,
       average: rec.averageScore,
       aggregate: rec.aggregateSms ?? rec.aggregateFormatted ?? rec.aggregate,
+      standing: rec.standingSms ?? rec.gesStanding,
       position: rec.overallRank,
       mathsScore: rec.mathsScore,
       scienceScore: rec.scienceScore,

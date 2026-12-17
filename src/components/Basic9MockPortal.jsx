@@ -20,7 +20,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Send,
   ShieldAlert,
   Sun,
   Target,
@@ -52,7 +51,6 @@ import {
   BECE_DEFAULT_SUBJECTS,
   BECE_ENTRY_MODES,
   BECE_GRADING_PRESETS,
-  buildBeceMockParentSnapshot,
   computeMockAnalysis,
   computeMockProgression,
   countMockEnteredScores,
@@ -77,28 +75,13 @@ import {
   DEFAULT_REMARKS,
 } from '../constants/dropList';
 import {
-  DEFAULT_MNOTIFY_SENDER_ID,
-  calculateSmsUnits,
-  dispatchParentSmsBatch,
-  formatSmsName,
-  getSchoolSmsPackageSummary,
-  interpolateSmsTemplate,
-  isValidGhanaPhone,
-  normalizeSmsSenderId,
-} from '../utils/smsService';
-import {
   DEFAULT_TIMES_OPEN,
-  buildParentReportUrl,
   formatReportAttendanceValue,
-  generateReportToken,
-  getParentReportDocId,
   resolveHeadTeacherName,
 } from '../utils/parentReportHelpers';
-import {
-  recordInstitutionSmsUsageTransaction,
-} from '../utils/schoolDataHandlers';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import SchoolCrestImage from './SchoolCrestImage';
+import Basic9ParentsSmsTab from './Basic9ParentsSmsTab';
 
 const MOCK_TABS = [
   { id: 'home', name: 'Mock Home', icon: LayoutDashboard },
@@ -107,11 +90,9 @@ const MOCK_TABS = [
   { id: 'broadsheet', name: 'Master Sheet', icon: BookOpen },
   { id: 'analytics', name: 'BECE Analytics', icon: BarChart3 },
   { id: 'reports', name: 'Report Cards', icon: FileText },
-  { id: 'trends_sms', name: 'Trends & SMS', icon: TrendingUp },
+  { id: 'parents_sms', name: 'Parents & SMS', icon: MessageSquare },
+  { id: 'trends', name: 'Mock Trends', icon: TrendingUp },
 ];
-
-const DEFAULT_MOCK_SMS_TEMPLATE =
-  'Dear {parent_name}, {student_name} Basic 9 {term}: Agg {aggregate} ({standing}), Score {total_score}, Pos {position}. Report: {report_link} - {school_name}';
 
 function formatUiDate(dateStr) {
   if (!dateStr) return '-';
@@ -175,12 +156,6 @@ export default function Basic9MockPortal({
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const pdfLockRef = useRef(false);
   const pdfCooldownRef = useRef(0);
-
-  // SMS UI state
-  const [smsTemplate, setSmsTemplate] = useState(DEFAULT_MOCK_SMS_TEMPLATE);
-  const [smsSelectedSns, setSmsSelectedSns] = useState([]);
-  const [smsPreviewSn, setSmsPreviewSn] = useState(null);
-  const [isSendingSms, setIsSendingSms] = useState(false);
 
   // Archive modal state
   const [archiving, setArchiving] = useState(false);
@@ -346,20 +321,13 @@ export default function Basic9MockPortal({
     [portalData?.candidates, portalData?.mocks, activeSubjects]
   );
 
-  // Keep selectedReportSn and smsSelectedSns valid
+  // Keep selectedReportSn valid
   useEffect(() => {
     if (analysis.rankedCandidates.length > 0) {
       setSelectedReportSn((prev) =>
         analysis.rankedCandidates.some((c) => c.sn === prev)
           ? prev
           : analysis.rankedCandidates[0].sn
-      );
-      const validPhoneSns = analysis.rankedCandidates
-        .filter((c) => isValidGhanaPhone(c.parentPhone))
-        .map((c) => c.sn);
-      setSmsSelectedSns((prev) => (prev.length > 0 ? prev.filter((sn) => validPhoneSns.includes(sn)) : validPhoneSns));
-      setSmsPreviewSn((prev) =>
-        validPhoneSns.includes(prev) ? prev : validPhoneSns[0] ?? analysis.rankedCandidates[0].sn
       );
     }
   }, [analysis.rankedCandidates]);
@@ -622,6 +590,19 @@ export default function Basic9MockPortal({
     }));
   };
 
+  const handleBulkUpdateCandidates = (updatesBySn) => {
+    if (!updatesBySn || typeof updatesBySn !== 'object') return;
+    mutatePortal(
+      (prev) => ({
+        ...prev,
+        candidates: (prev.candidates || []).map((c) =>
+          updatesBySn[c.sn] ? { ...c, ...updatesBySn[c.sn] } : c
+        ),
+      }),
+      { immediate: true }
+    );
+  };
+
   const handleDeleteCandidate = (sn, name) => {
     if (!window.confirm(`Remove ${name} from the Basic 9 Mock cohort?`)) return;
     mutatePortal(
@@ -863,145 +844,6 @@ export default function Basic9MockPortal({
     }
   };
 
-  // --- Parent Mock SMS Dispatch (reuses school's mNotify balance & 30-day mobile links) ---
-  const schoolSmsSummary = useMemo(
-    () => (institution?.id ? getSchoolSmsPackageSummary(institution) : null),
-    [institution]
-  );
-
-  const renderMockSmsText = (cand, linkPlaceholder = '') => {
-    if (!cand) return smsTemplate;
-    const standingClean = cand.gesStanding === 'Needs Intervention' ? 'Needs Support' : cand.gesStanding;
-    const base = smsTemplate
-      .split('{standing}')
-      .join(standingClean || '-')
-      .split('{mock_name}')
-      .join(activeMock?.title || 'Mock 1');
-    return interpolateSmsTemplate(base, {
-      parentName: cand.parentName,
-      studentName: cand.name,
-      className: 'Basic 9',
-      term: activeMock?.title || 'Mock 1',
-      totalScore: cand.isSat ? cand.totalScore : '-',
-      average: cand.isSat ? cand.meanAverage : '-',
-      aggregate: cand.aggregate !== null ? String(cand.aggregate) : '-',
-      position: cand.position || '-',
-      reportLink: linkPlaceholder || buildParentReportUrl('m8x4k2pqab'),
-      schoolName: institution?.schoolName || portalData?.metadata?.schoolName || 'Our School',
-    });
-  };
-
-  const handleSendMockSms = async () => {
-    const targets = analysis.rankedCandidates.filter(
-      (c) => smsSelectedSns.includes(c.sn) && isValidGhanaPhone(c.parentPhone)
-    );
-    if (targets.length === 0) {
-      toast.error('Select at least one candidate with a valid Ghanaian parent phone number.');
-      return;
-    }
-    if (!schoolSmsSummary?.isGatewayReady) {
-      toast.error('SMS gateway is not activated for this school yet. Ask Senior Super User to activate SMS.');
-      return;
-    }
-    if (schoolSmsSummary?.isExhausted) {
-      toast.error('Your school has 0 SMS credits remaining.');
-      return;
-    }
-
-    setIsSendingSms(true);
-    try {
-      const wantsLink = smsTemplate.includes('{report_link}');
-      const enrichedTargets = [];
-
-      for (const cand of targets) {
-        let reportLink = '';
-        let reportToken = '';
-        if (wantsLink) {
-          reportToken = generateReportToken(10);
-          const snapDocId = getParentReportDocId(reportToken);
-          const snapPayload = buildBeceMockParentSnapshot({
-            candidateResult: cand,
-            mock: activeMock,
-            metadata: portalData?.metadata || {},
-            institution,
-            analysis,
-            mockDocUid,
-            token: reportToken,
-          });
-          await setDoc(doc(db, 'schools', snapDocId), snapPayload);
-          reportLink = buildParentReportUrl(reportToken);
-        }
-        enrichedTargets.push({
-          ...cand,
-          overallTotal: cand.isSat ? cand.totalScore : '-',
-          averageScore: cand.isSat ? cand.meanAverage : '-',
-          aggregateSms: cand.aggregate !== null ? String(cand.aggregate) : '-',
-          overallRank: cand.position || '-',
-          reportToken,
-          reportLink,
-        });
-      }
-
-      // Replace mock-only placeholders per recipient before dispatch
-      const senderId = normalizeSmsSenderId(schoolSmsSummary?.senderId || DEFAULT_MNOTIFY_SENDER_ID);
-      let delivered = 0;
-      let failed = 0;
-      let totalCreditsUsed = 0;
-
-      for (const rec of enrichedTargets) {
-        const standingClean = rec.gesStanding === 'Needs Intervention' ? 'Needs Support' : rec.gesStanding;
-        const perRecTpl = smsTemplate
-          .split('{standing}')
-          .join(standingClean || '-')
-          .split('{mock_name}')
-          .join(activeMock?.title || 'Mock 1');
-
-        const batchRes = await dispatchParentSmsBatch({
-          recipients: [rec],
-          messageTemplate: perRecTpl,
-          metadata: {
-            ...(portalData?.metadata || {}),
-            classLevel: 'Basic 9',
-            schoolName: institution?.schoolName || portalData?.metadata?.schoolName,
-          },
-          viewingTerm: activeMock?.title || 'Mock 1',
-          gatewayConfig: {
-            provider: 'mnotify',
-            senderId,
-            institutionId: institution?.id || '',
-          },
-          smsPackage: schoolSmsSummary,
-          institutionId: institution?.id || '',
-        });
-        delivered += batchRes.deliveredCount || 0;
-        failed += batchRes.failedCount || 0;
-        totalCreditsUsed += batchRes.creditsConsumed || 0;
-      }
-
-      if (totalCreditsUsed > 0 && institution?.id) {
-        const updatedPkg = await recordInstitutionSmsUsageTransaction({
-          db,
-          institutionId: institution.id,
-          creditsConsumed: totalCreditsUsed,
-        });
-        if (updatedPkg && typeof onInstitutionUpdate === 'function') {
-          onInstitutionUpdate((prev) => (prev ? { ...prev, smsPackage: updatedPkg } : prev));
-        }
-      }
-
-      if (failed > 0 && delivered === 0) {
-        toast.error(`Failed sending Mock SMS (${failed} failed).`);
-      } else {
-        toast.success(`Sent ${delivered}/${targets.length} BECE Mock SMS alerts${totalCreditsUsed ? ` (${totalCreditsUsed} credits)` : ''}!`);
-      }
-    } catch (err) {
-      console.error('Mock SMS error:', err);
-      toast.error(err?.message || 'Failed to send BECE Mock SMS.');
-    } finally {
-      setIsSendingSms(false);
-    }
-  };
-
   // --- Archive Year-End BECE Mock Cohort ---
   const handleArchiveMockCohort = async () => {
     if (!portalData || !mockDocUid || !db) return;
@@ -1089,11 +931,6 @@ export default function Basic9MockPortal({
       String(c.parentPhone || '').toLowerCase().includes(q)
     );
   });
-
-  const smsEligible = analysis.rankedCandidates.filter((c) => isValidGhanaPhone(c.parentPhone));
-  const smsPreviewCandidate =
-    analysis.rankedCandidates.find((c) => c.sn === smsPreviewSn) || smsEligible[0] || analysis.rankedCandidates[0];
-  const smsPreviewRendered = renderMockSmsText(smsPreviewCandidate);
 
   const isSplitMode = activeMock.entryMode === BECE_ENTRY_MODES.SPLIT_40_60;
   const scoreGridCols = isSplitMode ? ['paper1', 'paper2'] : ['score'];
@@ -2409,15 +2246,25 @@ export default function Basic9MockPortal({
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={analysis.rankedCandidates.length === 0 || isGeneratingPdf}
-                onClick={() => setPdfModalOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
-              >
-                <Download className="w-4 h-4" />
-                Save Mock Reports as PDF
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('parents_sms')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  Send Reports via SMS
+                </button>
+                <button
+                  type="button"
+                  disabled={analysis.rankedCandidates.length === 0 || isGeneratingPdf}
+                  onClick={() => setPdfModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4" />
+                  Save Mock Reports as PDF
+                </button>
+              </div>
             </div>
 
             {activeReportCandidate && (
@@ -2628,9 +2475,41 @@ export default function Basic9MockPortal({
         )}
 
         {/* =============================================================== */}
-        {/* TAB 7: MULTI-MOCK PROGRESSION TRENDS & PARENT MOCK SMS          */}
+        {/* TAB 7: BASIC 9 PARENTS & SMS CENTER                             */}
         {/* =============================================================== */}
-        {activeTab === 'trends_sms' && (
+        {activeTab === 'parents_sms' && (
+          <Basic9ParentsSmsTab
+            mockDocUid={mockDocUid}
+            portalData={portalData}
+            activeMock={activeMock}
+            analysis={analysis}
+            institution={institution}
+            onCandidateFieldEdit={handleCandidateFieldEdit}
+            onBulkUpdateCandidates={handleBulkUpdateCandidates}
+            onSmsLogsUpdate={(updatedLogs) => {
+              setPortalData((prev) => {
+                if (!prev) return prev;
+                const next = { ...prev, smsLogs: updatedLogs };
+                latestDataRef.current = next;
+                return next;
+              });
+            }}
+            onActiveLinksUpdate={(updatedLinks) => {
+              setPortalData((prev) => {
+                if (!prev) return prev;
+                const next = { ...prev, activeParentReportLinks: updatedLinks };
+                latestDataRef.current = next;
+                return next;
+              });
+            }}
+            onInstitutionUpdate={onInstitutionUpdate}
+          />
+        )}
+
+        {/* =============================================================== */}
+        {/* TAB 8: MULTI-MOCK PROGRESSION TRENDS                            */}
+        {/* =============================================================== */}
+        {activeTab === 'trends' && (
           <div className="space-y-5">
             {/* Multi-Mock Progression */}
             <div className="glass-card p-5 space-y-4">
@@ -2706,124 +2585,6 @@ export default function Basic9MockPortal({
                   </table>
                 </div>
               )}
-            </div>
-
-            {/* Parent Mock SMS Center */}
-            <div className="glass-card p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-                    <MessageSquare className="w-4 h-4 text-emerald-600" />
-                    Send {activeMock.title} BECE Results SMS to Parents
-                  </h2>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Uses your school&apos;s active mNotify SMS package ({schoolSmsSummary?.creditsRemaining ?? 0} credits left).
-                  </p>
-                </div>
-                <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300">
-                  {smsEligible.length} / {analysis.rankedCandidates.length} parents have valid phone numbers
-                </span>
-              </div>
-
-              <div className="grid lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-7 space-y-3">
-                  <textarea
-                    rows={3}
-                    value={smsTemplate}
-                    onChange={(e) => setSmsTemplate(e.target.value)}
-                    className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-medium"
-                  />
-                  <div className="flex flex-wrap gap-1.5">
-                    {['{parent_name}', '{student_name}', '{term}', '{aggregate}', '{standing}', '{total_score}', '{position}', '{report_link}', '{school_name}'].map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => setSmsTemplate((prev) => `${prev} ${chip}`)}
-                        className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-mono text-zinc-600 dark:text-zinc-300"
-                      >
-                        +{chip}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-zinc-500 font-bold">
-                      <span>LIVE PREVIEW ({formatSmsName(smsPreviewCandidate?.name || 'Candidate')})</span>
-                      <span className="font-mono">
-                        {smsPreviewRendered.length} chars ({Math.max(1, calculateSmsUnits(smsPreviewRendered))} SMS unit)
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-800 dark:text-zinc-200 leading-relaxed">{smsPreviewRendered}</p>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isSendingSms || smsSelectedSns.length === 0}
-                    onClick={handleSendMockSms}
-                    className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2"
-                  >
-                    {isSendingSms ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                    {isSendingSms ? 'Sending Mock Results SMS...' : `Send ${activeMock.title} Results SMS (${smsSelectedSns.length} Parents)`}
-                  </button>
-                </div>
-
-                <div className="lg:col-span-5 border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden max-h-72 flex flex-col">
-                  <div className="px-3 py-2 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs font-bold">
-                    <span>Recipients ({smsSelectedSns.length}/{smsEligible.length})</span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setSmsSelectedSns(smsEligible.map((c) => c.sn))}
-                        className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-[10px]"
-                      >
-                        All
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSmsSelectedSns([])}
-                        className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-[10px]"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-                  <div className="divide-y divide-zinc-100 dark:divide-zinc-800 overflow-y-auto">
-                    {smsEligible.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-zinc-400">
-                        Sync from Basic 9 or enter parent phone numbers in the Candidates tab.
-                      </div>
-                    ) : (
-                      smsEligible.map((c) => {
-                        const checked = smsSelectedSns.includes(c.sn);
-                        return (
-                          <div
-                            key={c.sn}
-                            onClick={() => {
-                              setSmsPreviewSn(c.sn);
-                              setSmsSelectedSns((prev) =>
-                                prev.includes(c.sn) ? prev.filter((x) => x !== c.sn) : [...prev, c.sn]
-                              );
-                            }}
-                            className={`px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer ${
-                              checked ? 'bg-emerald-50/50 dark:bg-emerald-950/20' : ''
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-bold truncate">{c.name}</div>
-                              <div className="text-[10px] text-zinc-500">
-                                Agg {c.aggregate ?? '—'} ({c.gesStanding}) • {c.parentPhone}
-                              </div>
-                            </div>
-                            <CheckCircle2
-                              className={`w-4 h-4 shrink-0 ${checked ? 'text-emerald-600' : 'text-zinc-300'}`}
-                            />
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
         )}
