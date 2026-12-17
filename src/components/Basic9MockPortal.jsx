@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Moon,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -67,6 +68,7 @@ import {
   generateMockAnalyticsSummaryPdf,
   generateMockBroadsheetPdf,
   generateMockReportCardsPdf,
+  printMockReportCards,
 } from '../utils/beceMockPdfGenerator';
 import { exportMockAnalysisToExcel } from '../utils/beceMockExcelExport';
 import {
@@ -149,11 +151,13 @@ export default function Basic9MockPortal({
   const [bsFilter, setBsFilter] = useState('ALL'); // 'ALL' | 'PASS' | 'NEAR' | 'INTERVENE'
   const [bsGender, setBsGender] = useState('ALL'); // 'ALL' | 'M' | 'F'
 
-  // Report Card & PDF modal state
+  // Report Card & Print / PDF modal state
   const [selectedReportSn, setSelectedReportSn] = useState(null);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [reportOutputMode, setReportOutputMode] = useState('pdf'); // 'pdf' | 'print'
   const [pdfScope, setPdfScope] = useState('all'); // 'all' | 'single'
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [isPrintingReports, setIsPrintingReports] = useState(false);
   const pdfLockRef = useRef(false);
   const pdfCooldownRef = useRef(0);
 
@@ -779,6 +783,11 @@ export default function Basic9MockPortal({
     }
   };
 
+  const handleOpenReportOutputModal = (mode = 'pdf') => {
+    setReportOutputMode(mode);
+    setPdfModalOpen(true);
+  };
+
   const handleConfirmReportPdfDownload = async () => {
     await withPdfGuard(async () => {
       const res = await generateMockReportCardsPdf({
@@ -794,6 +803,28 @@ export default function Basic9MockPortal({
       setPdfModalOpen(false);
       return res;
     });
+  };
+
+  const handleConfirmReportPrint = async () => {
+    if (isPrintingReports) return;
+    setIsPrintingReports(true);
+    try {
+      await printMockReportCards({
+        candidates: portalData?.candidates || [],
+        mock: activeMock,
+        metadata: portalData?.metadata || {},
+        institution,
+        subjects: activeSubjects,
+        analysis,
+        singleCandidateSn: pdfScope === 'single' ? selectedReportSn : null,
+      });
+      setPdfModalOpen(false);
+    } catch (err) {
+      console.error('Mock report print failed:', err);
+      toast.error(err?.message || 'Could not open print dialog.');
+    } finally {
+      setIsPrintingReports(false);
+    }
   };
 
   const handleDownloadBroadsheetPdf = () =>
@@ -2253,16 +2284,25 @@ export default function Basic9MockPortal({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
-                  Send Reports via SMS
+                  Send via SMS
+                </button>
+                <button
+                  type="button"
+                  disabled={analysis.rankedCandidates.length === 0 || isPrintingReports}
+                  onClick={() => handleOpenReportOutputModal('print')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-bold shadow-sm disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" />
+                  Print Report Cards
                 </button>
                 <button
                   type="button"
                   disabled={analysis.rankedCandidates.length === 0 || isGeneratingPdf}
-                  onClick={() => setPdfModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                  onClick={() => handleOpenReportOutputModal('pdf')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
                 >
                   <Download className="w-4 h-4" />
-                  Save Mock Reports as PDF
+                  Save as PDF
                 </button>
               </div>
             </div>
@@ -2590,11 +2630,11 @@ export default function Basic9MockPortal({
         )}
       </div>
 
-      {/* Download Verification Modal for Candidate Report Cards PDF */}
+      {/* Print or Save as PDF Verification Modal for Candidate Report Cards */}
       {pdfModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => !isGeneratingPdf && setPdfModalOpen(false)}
+          onClick={() => !isGeneratingPdf && !isPrintingReports && setPdfModalOpen(false)}
         >
           <div
             className="bg-white dark:bg-[#0c0c0f] w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4"
@@ -2603,15 +2643,19 @@ export default function Basic9MockPortal({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-zinc-900 dark:text-white">
-                  Save Basic 9 Mock Report Cards as PDF
+                  {reportOutputMode === 'print'
+                    ? 'Print Basic 9 Mock Report Cards'
+                    : 'Save Basic 9 Mock Report Cards as PDF'}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Confirm your selection before downloading to avoid accidental duplicate downloads.
+                  {reportOutputMode === 'print'
+                    ? 'Select whether to print all candidates or only the current candidate.'
+                    : 'Confirm your selection before downloading to avoid accidental duplicate downloads.'}
                 </p>
               </div>
               <button
                 type="button"
-                disabled={isGeneratingPdf}
+                disabled={isGeneratingPdf || isPrintingReports}
                 onClick={() => setPdfModalOpen(false)}
                 className="p-1 text-zinc-400 hover:text-zinc-600"
               >
@@ -2663,23 +2707,40 @@ export default function Basic9MockPortal({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
-                disabled={isGeneratingPdf}
+                disabled={isGeneratingPdf || isPrintingReports}
                 onClick={() => setPdfModalOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs font-bold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
+                className="px-3.5 py-2 rounded-lg text-xs font-bold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={isGeneratingPdf}
+                disabled={isGeneratingPdf || isPrintingReports}
+                onClick={handleConfirmReportPrint}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold disabled:opacity-50 ${
+                  reportOutputMode === 'print'
+                    ? 'bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 text-white'
+                    : 'border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {isPrintingReports ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                {isPrintingReports ? 'Opening Print...' : 'Print Directly'}
+              </button>
+              <button
+                type="button"
+                disabled={isGeneratingPdf || isPrintingReports}
                 onClick={handleConfirmReportPdfDownload}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold disabled:opacity-50 ${
+                  reportOutputMode === 'pdf'
+                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                    : 'border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+                }`}
               >
                 {isGeneratingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                {isGeneratingPdf ? 'Generating PDF...' : 'Confirm & Download PDF'}
+                {isGeneratingPdf ? 'Generating PDF...' : 'Save as PDF'}
               </button>
             </div>
           </div>

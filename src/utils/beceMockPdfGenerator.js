@@ -1179,3 +1179,418 @@ export async function generateMockAnalyticsSummaryPdf({
     pageCount: pdf.getNumberOfPages(),
   };
 }
+
+function escapePrintHtml(value = '') {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Builds a clean, self-contained A4 Portrait HTML document for printing Basic 9 Mock Report Cards
+ * directly from any desktop or mobile browser (1 candidate per A4 page, signatures locked to page 1).
+ */
+export function buildMockReportCardsPrintHtml({
+  candidates = [],
+  mock = {},
+  metadata = {},
+  institution = null,
+  subjects = BECE_DEFAULT_SUBJECTS,
+  analysis = null,
+  singleCandidateSn = null,
+} = {}) {
+  const computed = analysis || computeMockAnalysis({ candidates, mock, subjects });
+  const targetList =
+    singleCandidateSn !== null && singleCandidateSn !== undefined
+      ? computed.rankedCandidates.filter((c) => c.sn === singleCandidateSn)
+      : computed.rankedCandidates;
+
+  if (targetList.length === 0) {
+    throw new Error('No Basic 9 candidates available to print mock report cards.');
+  }
+
+  const schoolName = String(institution?.schoolName || metadata?.schoolName || 'BASIC SCHOOL').trim().toUpperCase();
+  const district = String(metadata?.district || institution?.district || '').trim().toUpperCase();
+  const mockTitle = String(mock?.title || 'MOCK 1').trim().toUpperCase();
+  const academicYear = String(metadata?.academicYear || '2026/2027').trim();
+  const examDate = formatMockPdfDate(mock?.examDate);
+  const nextMockDate = formatMockPdfDate(mock?.nextMockDate);
+  const timesOpen = Number(mock?.timesOpen) > 0 ? Number(mock.timesOpen) : DEFAULT_TIMES_OPEN;
+  const headTeacherName = resolveHeadTeacherName(institution, metadata).toUpperCase();
+  const coordinatorName = String(metadata?.coordinatorName || metadata?.teacherName || '').trim().toUpperCase();
+  const isSplitMode = (mock?.entryMode || BECE_ENTRY_MODES.TOTAL_100) === BECE_ENTRY_MODES.SPLIT_40_60;
+  const presetInfo = getGradingPreset(mock?.gradingPreset || 'websba_90');
+  const crestSrc = String(institution?.schoolCrestUrl || metadata?.schoolCrestUrl || '').trim();
+  const writtenDiff = computed.writtenSubjectCount > 0 && computed.writtenSubjectCount < computed.subjects.length;
+
+  const pagesHtml = targetList
+    .map((cand, pageIdx) => {
+      const aggText = cand.aggregate !== null ? String(cand.aggregate) : '—';
+      const aggSub =
+        cand.coreSum !== null && cand.bestTwoSum !== null
+          ? `4 Core (${cand.coreSum}) + Best 2 Elec (${cand.bestTwoSum})`
+          : cand.isAbsent
+          ? 'Absent'
+          : 'Pending Scores';
+      const scoreMain = cand.isSat
+        ? `${cand.totalScore} <span class="score-max">/ ${cand.maxPossibleTotal}</span>`
+        : `— <span class="score-max">/ ${cand.maxPossibleTotal}</span>`;
+      const avgSub = cand.isSat
+        ? writtenDiff
+          ? `Mean: ${cand.meanAverage}% (${cand.writtenAverage}% written)`
+          : `Mean Average: ${cand.meanAverage}%`
+        : 'Not Sat';
+      const standingLabel =
+        cand.isGesPass && cand.aggregate <= 15
+          ? 'Distinction'
+          : cand.isGesPass && cand.aggregate <= 24
+          ? 'Merit (Pass)'
+          : cand.gesStanding;
+
+      const rowsHtml = computed.subjects
+        .map((sub) => {
+          const sInfo = cand.subjects[sub.key] || {};
+          const subLabel = sInfo.isBestSix ? `${sub.name} *` : sub.name;
+          const groupLabel = sInfo.displayGroup || sub.group;
+          const scoreText = sInfo.isEntered ? String(sInfo.score) : sInfo.isAbsent ? 'ABS' : '—';
+          const gradeText = sInfo.isEntered ? String(sInfo.grade) : sInfo.isAbsent ? 'ABS' : '—';
+          const rankText = sInfo.isEntered ? sInfo.rank : '—';
+          const remarkText = sInfo.isEntered ? sInfo.remark : sInfo.isAbsent ? 'Absent' : 'Not Sat';
+          const splitCell = isSplitMode
+            ? `<td class="c">${escapePrintHtml(
+                sInfo.paper1 !== null || sInfo.paper2 !== null
+                  ? `${sInfo.paper1 ?? '-'} / ${sInfo.paper2 ?? '-'}`
+                  : '—'
+              )}</td>`
+            : '';
+
+          return `<tr class="${sInfo.isBestSix ? 'best6' : ''}">
+            <td class="sub-name">${escapePrintHtml(subLabel)}</td>
+            <td class="c grp">${escapePrintHtml(groupLabel)}</td>
+            ${splitCell}
+            <td class="c bold">${escapePrintHtml(scoreText)}</td>
+            <td class="c bold">${escapePrintHtml(gradeText)}</td>
+            <td class="c">${escapePrintHtml(rankText)}</td>
+            <td>${escapePrintHtml(remarkText)}</td>
+          </tr>`;
+        })
+        .join('');
+
+      const attDisplay = formatReportAttendanceValue(cand.attendance);
+      const attendanceHtml = attDisplay
+        ? `${escapePrintHtml(attDisplay)} out of ${escapePrintHtml(timesOpen)}`
+        : `<span class="pen-blank"></span> out of ${escapePrintHtml(timesOpen)}`;
+
+      const remarksText =
+        cand.remarks ||
+        (cand.isGesPass
+          ? 'Good effort; keep preparing steadily for BECE.'
+          : 'Requires focused daily revision and remedial coaching before BECE.');
+
+      const aggNote = cand.aggregate !== null ? ` (${cand.aggregate})` : '';
+      const isLast = pageIdx === targetList.length - 1;
+
+      return `<section class="report-page${isLast ? ' last-page' : ''}">
+        <div class="report-body">
+          <header class="hdr">
+            <img class="emblem" src="${escapePrintHtml(GHANA_COA_DATA_URI)}" alt="Ghana Coat of Arms" />
+            <div class="hdr-center">
+              <div class="ges">GHANA EDUCATION SERVICE</div>
+              ${district ? `<div class="district">${escapePrintHtml(district)}</div>` : ''}
+              <div class="school">${escapePrintHtml(schoolName)}</div>
+              <div class="title">BASIC 9 MOCK EXAMINATION REPORT CARD — ${escapePrintHtml(mockTitle)}</div>
+            </div>
+            ${
+              crestSrc
+                ? `<img class="emblem" src="${escapePrintHtml(crestSrc)}" alt="School Crest" />`
+                : '<div class="emblem-spacer"></div>'
+            }
+          </header>
+
+          <div class="bio-grid">
+            <div class="bio-item"><span class="bio-k">LEARNER NAME:</span><span class="bio-v">${escapePrintHtml(String(cand.name || '').toUpperCase())}</span></div>
+            <div class="bio-item"><span class="bio-k">CLASS POSITION:</span><span class="bio-v">${escapePrintHtml(cand.position || '—')}</span></div>
+            <div class="bio-item"><span class="bio-k">INDEX NUMBER:</span><span class="bio-v mono">${escapePrintHtml(cand.indexNumber || '—')}</span></div>
+            <div class="bio-item"><span class="bio-k">NO. ON ROLL:</span><span class="bio-v">${escapePrintHtml(computed.overview.registered)}</span></div>
+            <div class="bio-item"><span class="bio-k">CLASS / LEVEL:</span><span class="bio-v">Basic 9</span></div>
+            <div class="bio-item"><span class="bio-k">ACADEMIC YEAR:</span><span class="bio-v">${escapePrintHtml(academicYear)}</span></div>
+            <div class="bio-item"><span class="bio-k">MOCK DATE:</span><span class="bio-v">${escapePrintHtml(examDate)}</span></div>
+            <div class="bio-item"><span class="bio-k">NEXT MOCK / TERM:</span><span class="bio-v">${escapePrintHtml(nextMockDate)}</span></div>
+          </div>
+
+          <div class="kpi-row">
+            <div class="kpi-card primary">
+              <div class="kpi-lbl">BECE AGGREGATE (BEST 6)</div>
+              <div class="kpi-val big">${escapePrintHtml(aggText)}</div>
+              <div class="kpi-sub">${escapePrintHtml(aggSub)}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lbl">OVERALL MOCK SCORE</div>
+              <div class="kpi-val">${scoreMain}</div>
+              <div class="kpi-sub">${escapePrintHtml(avgSub)}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lbl">BECE STANDING</div>
+              <div class="kpi-val standing">${escapePrintHtml(standingLabel)}</div>
+              <div class="kpi-sub">${isSplitMode ? 'Obj (40%) + Written (60%)' : '100% Mock Assessment'}</div>
+            </div>
+          </div>
+
+          <table class="scores-tbl">
+            <thead>
+              <tr>
+                <th class="l" style="width:${isSplitMode ? '31%' : '34%'}">SUBJECT</th>
+                <th style="width:${isSplitMode ? '16%' : '17%'}">GROUP</th>
+                ${isSplitMode ? '<th style="width:12%">P1 / P2</th>' : ''}
+                <th style="width:${isSplitMode ? '11%' : '14%'}">${isSplitMode ? 'SCORE (100%)' : 'MOCK SCORE (100%)'}</th>
+                <th style="width:${isSplitMode ? '8%' : '10%'}">GRADE</th>
+                <th style="width:${isSplitMode ? '8%' : '9%'}">RANK</th>
+                <th class="l" style="width:${isSplitMode ? '14%' : '16%'}">REMARK</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <p class="footnote">* Subjects marked with an asterisk (4 Core + Best 2 Electives) form the learner's BECE Aggregate${escapePrintHtml(aggNote)}. ${escapePrintHtml(presetInfo.shortDesc)}.</p>
+
+          <div class="meta-rows">
+            <div class="meta-pair">
+              <div class="meta-field"><span class="mk">ATTENDANCE:</span><span class="mv">${attendanceHtml}</span></div>
+              <div class="meta-field"><span class="mk">CONDUCT:</span><span class="mv">${escapePrintHtml(cand.conduct || 'Respectful and attentive')}</span></div>
+            </div>
+            <div class="meta-field"><span class="mk">INTEREST:</span><span class="mv">${escapePrintHtml(cand.interest || '—')}</span></div>
+            <div class="meta-field"><span class="mk">TEACHER'S REMARKS:</span><span class="mv">${escapePrintHtml(remarksText)}</span></div>
+          </div>
+
+          <div class="advisory">
+            <div class="adv-title">BECE READINESS ADVISORY FOR PARENT/GUARDIAN:</div>
+            <div class="adv-text">${escapePrintHtml(cand.advisoryText || '')}</div>
+          </div>
+        </div>
+
+        <footer class="sigs">
+          <div class="sig-col">
+            <div class="sig-line"></div>
+            <div class="sig-role">CLASS TEACHER'S SIGNATURE</div>
+            ${
+              coordinatorName && coordinatorName !== 'BASIC 9 MOCK COORDINATOR'
+                ? `<div class="sig-name">${escapePrintHtml(coordinatorName)}</div>`
+                : ''
+            }
+          </div>
+          <div class="sig-col">
+            <div class="sig-line"></div>
+            <div class="sig-role">HEADMASTER'S SIGNATURE &amp; STAMP</div>
+            ${headTeacherName ? `<div class="sig-name">${escapePrintHtml(headTeacherName)}</div>` : ''}
+          </div>
+        </footer>
+      </section>`;
+    })
+    .join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapePrintHtml(schoolName)} — Basic 9 ${escapePrintHtml(mockTitle)} Report Cards</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm 12mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+  .report-page {
+    width: 100%;
+    min-height: 274mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    page-break-after: always;
+    break-after: page;
+  }
+  .report-page.last-page { page-break-after: auto; break-after: auto; }
+  .hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #000;
+  }
+  .emblem { width: 58px; height: 58px; object-fit: contain; flex-shrink: 0; }
+  .emblem-spacer { width: 58px; height: 58px; flex-shrink: 0; }
+  .hdr-center { flex: 1; text-align: center; }
+  .ges { font-size: 11px; font-weight: 700; letter-spacing: 0.4px; }
+  .district { font-size: 10px; font-weight: 700; color: #222; margin-top: 2px; }
+  .school { font-size: 16px; font-weight: 900; margin-top: 3px; }
+  .title { font-size: 11px; font-weight: 800; letter-spacing: 0.4px; margin-top: 4px; }
+  .bio-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 24px;
+    row-gap: 6px;
+    margin-top: 12px;
+    font-size: 10.5px;
+  }
+  .bio-item { display: flex; align-items: baseline; gap: 6px; }
+  .bio-k { font-weight: 700; white-space: nowrap; min-width: 104px; }
+  .bio-v { font-weight: 700; flex: 1; border-bottom: 1px solid #666; padding-bottom: 1px; }
+  .bio-v.mono { font-family: Consolas, 'Courier New', monospace; }
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .kpi-card {
+    border: 1px solid #555;
+    border-radius: 6px;
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .kpi-card.primary { border: 2px solid #000; background: #f8f9fa; }
+  .kpi-lbl { font-size: 9px; font-weight: 700; color: #333; letter-spacing: 0.3px; }
+  .kpi-val { font-size: 17px; font-weight: 900; margin-top: 3px; }
+  .kpi-val.big { font-size: 22px; }
+  .kpi-val.standing { font-size: 15px; margin-top: 5px; }
+  .score-max { font-size: 12px; font-weight: 400; color: #555; }
+  .kpi-sub { font-size: 9px; color: #444; margin-top: 3px; }
+  .scores-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+    border: 1.5px solid #000;
+    font-size: 10.5px;
+  }
+  .scores-tbl th, .scores-tbl td {
+    border: 1px solid #222;
+    padding: 5.5px 6px;
+  }
+  .scores-tbl th {
+    background: #f1f2f4;
+    font-weight: 800;
+    font-size: 9.5px;
+    text-align: center;
+  }
+  .scores-tbl th.l { text-align: left; }
+  .scores-tbl tr.best6 { background: #fafbfd; }
+  .scores-tbl td.c { text-align: center; }
+  .scores-tbl td.bold { font-weight: 700; }
+  .scores-tbl td.sub-name { font-weight: 700; }
+  .scores-tbl td.grp { font-size: 9px; }
+  .footnote { font-size: 9px; font-style: italic; color: #444; margin: 6px 0 0; }
+  .meta-rows { margin-top: 12px; display: flex; flex-direction: column; gap: 7px; font-size: 10.5px; }
+  .meta-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .meta-field { display: flex; align-items: baseline; gap: 6px; }
+  .mk { font-weight: 700; white-space: nowrap; }
+  .mv { flex: 1; border-bottom: 1px solid #777; padding-bottom: 1px; }
+  .pen-blank { display: inline-block; width: 34px; border-bottom: 1px solid #333; margin-right: 4px; }
+  .advisory {
+    margin-top: 12px;
+    border: 1px solid #777;
+    border-radius: 5px;
+    background: #f9fafb;
+    padding: 8px 10px;
+  }
+  .adv-title { font-size: 9.5px; font-weight: 800; margin-bottom: 3px; }
+  .adv-text { font-size: 10px; line-height: 1.45; color: #222; }
+  .sigs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 44px;
+    padding-top: 20px;
+    padding-bottom: 4px;
+    text-align: center;
+  }
+  .sig-line { border-top: 1.4px solid #000; width: 78%; margin: 0 auto 5px; }
+  .sig-role { font-size: 10px; font-weight: 800; }
+  .sig-name { font-size: 10px; font-weight: 700; margin-top: 2px; }
+</style>
+</head>
+<body>${pagesHtml}</body>
+</html>`;
+}
+
+/**
+ * Prints Basic 9 Mock Report Cards directly via an isolated print iframe
+ * (works reliably on Desktop Chrome/Edge/Firefox/Safari and mobile browsers without portal chrome).
+ */
+export async function printMockReportCards(options = {}) {
+  const html = buildMockReportCardsPrintHtml(options);
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { printed: false, html };
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+
+      const cleanup = () => {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1200);
+      };
+
+      const frameWin = iframe.contentWindow;
+      const frameDoc = frameWin?.document || iframe.contentDocument;
+      if (!frameWin || !frameDoc) {
+        cleanup();
+        reject(new Error('Could not initialize print frame.'));
+        return;
+      }
+
+      frameDoc.open();
+      frameDoc.write(html);
+      frameDoc.close();
+
+      let triggered = false;
+      const triggerPrint = () => {
+        if (triggered) return;
+        triggered = true;
+        try {
+          frameWin.focus();
+          frameWin.onafterprint = cleanup;
+          frameWin.print();
+          // Fallback cleanup if browser does not fire afterprint
+          setTimeout(cleanup, 60000);
+          resolve({ printed: true });
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+
+      const imgs = Array.from(frameDoc.images || []);
+      if (imgs.length === 0) {
+        setTimeout(triggerPrint, 120);
+      } else {
+        let settled = 0;
+        const onImgDone = () => {
+          settled += 1;
+          if (settled >= imgs.length) {
+            setTimeout(triggerPrint, 80);
+          }
+        };
+        imgs.forEach((img) => {
+          if (img.complete) {
+            onImgDone();
+          } else {
+            img.addEventListener('load', onImgDone, { once: true });
+            img.addEventListener('error', onImgDone, { once: true });
+          }
+        });
+        setTimeout(triggerPrint, 1500);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
