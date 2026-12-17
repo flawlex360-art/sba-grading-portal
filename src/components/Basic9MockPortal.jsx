@@ -2246,37 +2246,11 @@ export default function Basic9MockPortal({
         {/* =============================================================== */}
         {activeTab === 'reports' && (
           <div className="space-y-4">
-            <div className="glass-card p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  disabled={activeReportIndex <= 0}
-                  onClick={() => setSelectedReportSn(analysis.rankedCandidates[activeReportIndex - 1]?.sn)}
-                  className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 disabled:opacity-35"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <select
-                  value={activeReportCandidate?.sn || ''}
-                  onChange={(e) => setSelectedReportSn(Number(e.target.value))}
-                  className="px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#09090b] text-xs font-bold min-w-[230px]"
-                >
-                  {analysis.rankedCandidates.map((c) => (
-                    <option key={c.sn} value={c.sn}>
-                      {c.position} — {c.name} (Agg {c.aggregate ?? '—'})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={activeReportIndex < 0 || activeReportIndex >= analysis.rankedCandidates.length - 1}
-                  onClick={() => setSelectedReportSn(analysis.rankedCandidates[activeReportIndex + 1]?.sn)}
-                  className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 disabled:opacity-35"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+            {/* Top Report Actions Bar */}
+            <div className="glass-card p-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-zinc-600 dark:text-zinc-300">
+                {activeMock.title} Report Cards ({analysis.rankedCandidates.length} Candidates)
               </div>
-
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -2309,61 +2283,109 @@ export default function Basic9MockPortal({
 
             {activeReportCandidate && (
               <>
-                {/* Quick Inline Remarks & Attendance Editor for Active Candidate */}
-                <div className="glass-card p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">
-                      Attendance (out of {activeMock.timesOpen || DEFAULT_TIMES_OPEN})
+                {/* Learner Name Selector (directly on top of Attendance) + Inline Remarks Editor */}
+                <div className="glass-card p-4 space-y-3.5">
+                  <div className="pb-3 border-b border-zinc-200 dark:border-zinc-800">
+                    <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1.5">
+                      Select Learner ({activeReportIndex + 1} of {analysis.rankedCandidates.length})
                     </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={activeReportCandidate.attendance || ''}
-                      onChange={(e) =>
-                        handleCandidateMockMetaChange(activeReportCandidate.sn, 'attendance', e.target.value.replace(/[^\d]/g, ''))
-                      }
-                      placeholder="Leave blank/0 for pen entry"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
-                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={activeReportIndex <= 0}
+                        onClick={() => setSelectedReportSn(analysis.rankedCandidates[activeReportIndex - 1]?.sn)}
+                        className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-35 shrink-0"
+                        title="Previous candidate"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <select
+                        value={activeReportCandidate?.sn || ''}
+                        onChange={(e) => setSelectedReportSn(Number(e.target.value))}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#09090b] text-xs font-bold truncate"
+                      >
+                        {analysis.rankedCandidates.map((c) => (
+                          <option key={c.sn} value={c.sn}>
+                            {c.position} — {c.name} (Agg {c.aggregate ?? '—'})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={activeReportIndex < 0 || activeReportIndex >= analysis.rankedCandidates.length - 1}
+                        onClick={() => setSelectedReportSn(analysis.rankedCandidates[activeReportIndex + 1]?.sn)}
+                        className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-35 shrink-0"
+                        title="Next candidate"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">Conduct</label>
-                    <select
-                      value={activeReportCandidate.conduct || ''}
-                      onChange={(e) => handleCandidateMockMetaChange(activeReportCandidate.sn, 'conduct', e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
-                    >
-                      <option value="">Select conduct...</option>
-                      {DEFAULT_CONDUCT.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">Interest</label>
-                    <select
-                      value={activeReportCandidate.interest || ''}
-                      onChange={(e) => handleCandidateMockMetaChange(activeReportCandidate.sn, 'interest', e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
-                    >
-                      <option value="">Select interest...</option>
-                      {DEFAULT_INTEREST.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">Teacher&apos;s Remarks</label>
-                    <select
-                      value={activeReportCandidate.remarks || ''}
-                      onChange={(e) => handleCandidateMockMetaChange(activeReportCandidate.sn, 'remarks', e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
-                    >
-                      <option value="">Select remark...</option>
-                      {DEFAULT_REMARKS.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
+
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                        Attendance (out of {activeMock.timesOpen || DEFAULT_TIMES_OPEN})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={activeReportCandidate.attendance || ''}
+                        onChange={(e) =>
+                          handleCandidateMockMetaChange(activeReportCandidate.sn, 'attendance', e.target.value.replace(/[^\d]/g, ''))
+                        }
+                        placeholder="Leave blank/0 for pen entry"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">Conduct</label>
+                      <select
+                        value={activeReportCandidate.conduct || ''}
+                        onChange={(e) => handleCandidateMockMetaChange(activeReportCandidate.sn, 'conduct', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
+                      >
+                        <option value="">Select conduct...</option>
+                        {activeReportCandidate.conduct && !DEFAULT_CONDUCT.includes(activeReportCandidate.conduct) && (
+                          <option value={activeReportCandidate.conduct}>{activeReportCandidate.conduct}</option>
+                        )}
+                        {DEFAULT_CONDUCT.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">Interest</label>
+                      <select
+                        value={activeReportCandidate.interest || ''}
+                        onChange={(e) => handleCandidateMockMetaChange(activeReportCandidate.sn, 'interest', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
+                      >
+                        <option value="">Select interest...</option>
+                        {activeReportCandidate.interest && !DEFAULT_INTEREST.includes(activeReportCandidate.interest) && (
+                          <option value={activeReportCandidate.interest}>{activeReportCandidate.interest}</option>
+                        )}
+                        {DEFAULT_INTEREST.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">Teacher&apos;s Remarks</label>
+                      <select
+                        value={activeReportCandidate.remarks || ''}
+                        onChange={(e) => handleCandidateMockMetaChange(activeReportCandidate.sn, 'remarks', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] text-xs font-semibold"
+                      >
+                        <option value="">Select remark...</option>
+                        {activeReportCandidate.remarks && !DEFAULT_REMARKS.includes(activeReportCandidate.remarks) && (
+                          <option value={activeReportCandidate.remarks}>{activeReportCandidate.remarks}</option>
+                        )}
+                        {DEFAULT_REMARKS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
 
