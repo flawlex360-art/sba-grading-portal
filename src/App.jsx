@@ -1789,6 +1789,8 @@ if (userProfile?.isSeniorSuperUser) {
             teacherSubjects={teacherSubjects}
             onPrintAnalytics={handlePrintAnalytics}
             metadata={effectiveMetadata}
+            institution={institution}
+            viewingTerm={viewingTerm}
           />
         )}
         {activeTab === 'trends' && (

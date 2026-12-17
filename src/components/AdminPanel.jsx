@@ -2981,6 +2981,10 @@ function AdminOverviewTab({ teachers, institution }) {
     const { level: overviewLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedClass, selectedClass?.schoolData?.metadata, institution);
     const overviewMeta = {
       ...(selectedClass.schoolData?.metadata || {}),
+      schoolName: institution?.schoolName || selectedClass.schoolData?.metadata?.schoolName || '',
+      district: institution?.district || selectedClass.schoolData?.metadata?.district || '',
+      headTeacherName: institution?.headTeacherName || selectedClass.schoolData?.metadata?.headTeacherName || '',
+      teacherName: selectedClass.schoolData?.metadata?.teacherName || selectedClass.name || '',
       classLevel: selectedClass.schoolData?.metadata?.classLevel || selectedClass.assignedClass,
       level: overviewLevel,
     };
@@ -3052,6 +3056,8 @@ function AdminOverviewTab({ teachers, institution }) {
               computedResults={computedResults}
               teacherSubjects={tSubjects}
               metadata={overviewMeta}
+              institution={institution}
+              viewingTerm={selectedTerm}
             />
           ) : (
             <div className="text-center p-12 text-zinc-500 text-sm">
