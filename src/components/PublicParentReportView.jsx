@@ -159,10 +159,12 @@ export default function PublicParentReportView({ token }) {
   }
 
   const subjects = Array.isArray(report.subjects) ? report.subjects : [];
+  const isBeceMockReport = report.assessmentMode === 'bece_mock';
   const isKgReport =
-    report.assessmentMode === 'kg' ||
-    resolveSchoolLevel(report.className) === SCHOOL_LEVELS.KG ||
-    subjects.some((s) => s.mode === 'kg');
+    !isBeceMockReport &&
+    (report.assessmentMode === 'kg' ||
+      resolveSchoolLevel(report.className) === SCHOOL_LEVELS.KG ||
+      subjects.some((s) => s.mode === 'kg'));
   const kgSocialHabits = Array.isArray(report.socialHabits) ? report.socialHabits : [];
   const kgAssessedCount = isKgReport
     ? subjects.filter((s) => Boolean(s.rating || (s.grade && s.grade !== '-'))).length
@@ -212,7 +214,11 @@ export default function PublicParentReportView({ token }) {
               />
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-100/90">
-                  {isKgReport ? 'Kindergarten Developmental Progress' : 'Terminal Academic Summary'}
+                  {isBeceMockReport
+                    ? 'Basic 9 BECE Mock Examination Report'
+                    : isKgReport
+                    ? 'Kindergarten Developmental Progress'
+                    : 'Terminal Academic Summary'}
                 </p>
                 <h1 className="text-base sm:text-lg font-bold leading-snug break-words">
                   {report.schoolName}
@@ -244,6 +250,11 @@ export default function PublicParentReportView({ token }) {
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                {isBeceMockReport && report.indexNumber && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                    Index: {report.indexNumber}
+                  </span>
+                )}
                 {report.learnerAge !== null && report.learnerAge !== undefined && (
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                     Age: {report.learnerAge} yrs
@@ -334,7 +345,11 @@ export default function PublicParentReportView({ token }) {
                   : `Subject Breakdown (${subjects.length})`}
               </h3>
               <span className="text-[11px] text-slate-400">
-                {isKgReport ? 'NaCCA Developmental Scale' : 'Class + Exam = 100%'}
+                {isBeceMockReport
+                  ? '100% Mock Exam (* Best 6)'
+                  : isKgReport
+                  ? 'NaCCA Developmental Scale'
+                  : 'Class + Exam = 100%'}
               </span>
             </div>
 
@@ -403,14 +418,30 @@ export default function PublicParentReportView({ token }) {
                     className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-slate-50/70 transition"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-slate-800 truncate">{subj.name}</p>
+                      <p className="text-sm font-semibold text-slate-800 truncate">
+                        {subj.name}
+                        {isBeceMockReport && subj.isBestSix ? ' *' : ''}
+                      </p>
                       <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                        Class: <span className="font-medium text-slate-700">{subj.scaledSba ?? '-'}</span>
-                        {' '} &bull; {' '}
-                        Exam: <span className="font-medium text-slate-700">{subj.scaledExam ?? '-'}</span>
-                        {subj.rank && subj.rank !== '-' && (
+                        {isBeceMockReport ? (
                           <>
-                            {' '} &bull; Pos: <span className="font-medium text-slate-700">{subj.rank}</span>
+                            <span className="font-semibold text-indigo-700">{subj.group || 'SUBJECT'}</span>
+                            {subj.rank && subj.rank !== '-' && (
+                              <>
+                                {' '} &bull; Pos: <span className="font-medium text-slate-700">{subj.rank}</span>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            Class: <span className="font-medium text-slate-700">{subj.scaledSba ?? '-'}</span>
+                            {' '} &bull; {' '}
+                            Exam: <span className="font-medium text-slate-700">{subj.scaledExam ?? '-'}</span>
+                            {subj.rank && subj.rank !== '-' && (
+                              <>
+                                {' '} &bull; Pos: <span className="font-medium text-slate-700">{subj.rank}</span>
+                              </>
+                            )}
                           </>
                         )}
                       </p>

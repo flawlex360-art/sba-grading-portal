@@ -4,7 +4,7 @@ import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBa
 import { 
   UserPlus, Users, LogOut, Shield, CheckCircle, AlertCircle, Sparkles, 
   Sun, Moon, Pencil, Check, X, Trash2, Server, CloudUpload, RefreshCw, Eye, EyeOff, FastForward,
-  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar
+  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar, GraduationCap
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ConsolidatedView from './ConsolidatedView';
@@ -15,7 +15,9 @@ import Gradebook from './Gradebook';
 import KgAssessmentBook from './KgAssessmentBook';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import ParentsSmsTab from './ParentsSmsTab';
+import AdminBasic9MocksTab from './AdminBasic9MocksTab';
 import SchoolCrestImage from './SchoolCrestImage';
+import { BECE_MOCK_ROLE, isBeceMockProfile } from '../utils/beceMockEngine';
 import { exportYearlyData } from '../utils/excelExport';
 import { computeClassResults } from '../utils/calculations';
 import {
@@ -109,7 +111,11 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
       // Surgically update ONLY changed default leaf fields on each Form Master's class doc
       // without touching grades, rosters, attendance, conduct, remarks, teacher names, or roll numbers
       const classTeacherDocs = teachers.filter(
-        (t) => t.uid && t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
+        (t) =>
+          t.uid &&
+          t.role !== 'subject_teacher' &&
+          t.assignedClass !== 'Subject Teacher' &&
+          !isBeceMockProfile(t)
       );
       if (classTeacherDocs.length > 0 && Object.keys(diff.classDocPatch).length > 0) {
         await Promise.allSettled(
@@ -247,7 +253,10 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
       // Hydrate & self-heal teacher names from schools/{uid}.metadata.teacherName so names
       // entered by teachers on their Home tab always show on the Headteacher's portal
       const classTeachers = list.filter(
-        (t) => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
+        (t) =>
+          t.role !== 'subject_teacher' &&
+          t.assignedClass !== 'Subject Teacher' &&
+          !isBeceMockProfile(t)
       );
       if (classTeachers.length > 0) {
         const schoolSnaps = await Promise.allSettled(
@@ -347,6 +356,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
             { id: 'subjects', name: 'Subject Management', icon: BookOpen },
             { id: 'overview', name: 'Classes Overview', icon: LayoutDashboard },
             { id: 'reports', name: 'Report Cards', icon: FileSpreadsheet },
+            { id: 'bece_mocks', name: 'Basic 9 Mocks', icon: GraduationCap },
             { id: 'archives', name: 'Data Archives', icon: Archive },
             { id: 'parents', name: 'Parents & SMS', icon: MessageSquare }
           ].map(tab => {
@@ -371,10 +381,17 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
   
         {/* Main Container */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-6 transition-all duration-300">
-          
+          {(() => {
+            const sbaTeachers = teachers.filter((t) => !isBeceMockProfile(t));
+            const sbaFormMasters = sbaTeachers.filter(
+              (t) => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
+            );
+            const mockAccount = teachers.find((t) => isBeceMockProfile(t)) || null;
+            return (
+              <>
           {adminTab === 'accounts' && (
             <AdminAccountsTab
-              teachers={teachers}
+              teachers={sbaTeachers}
               fetchTeachersList={fetchTeachersList}
               fetching={teachersLoading}
               institution={institution}
@@ -387,7 +404,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           )}
           {adminTab === 'subjects' && (
             <AdminSubjectManagementTab
-              teachers={teachers}
+              teachers={sbaTeachers}
               fetchTeachersList={fetchTeachersList}
               fetching={teachersLoading}
               institution={institution}
@@ -398,13 +415,13 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           )}
           {adminTab === 'overview' && (
             <AdminOverviewTab
-              teachers={teachers.filter(t => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher')}
+              teachers={sbaFormMasters}
               institution={institution}
             />
           )}
           {adminTab === 'reports' && (
             <AdminReportsTab 
-              teachers={teachers.filter(t => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher')} 
+              teachers={sbaFormMasters} 
               setPrintAll={setPrintAll} 
               setPrintSingleStudent={setPrintSingleStudent} 
               setPrintData={setPrintData}
@@ -412,16 +429,29 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               adminUser={adminUser}
             />
           )}
+          {adminTab === 'bece_mocks' && (
+            <AdminBasic9MocksTab
+              mockAccount={mockAccount}
+              teachers={sbaTeachers}
+              institution={institution}
+              adminUser={adminUser}
+              fetchTeachersList={fetchTeachersList}
+              onInstitutionUpdate={onInstitutionUpdate}
+            />
+          )}
           {adminTab === 'archives' && <AdminArchivesTab institution={institution} />}
           {adminTab === 'parents' && (
             <AdminParentsSmsTab
-              teachers={teachers.filter(t => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher')}
+              teachers={sbaFormMasters}
               institution={institution}
               adminUser={adminUser}
               onSmsPackageUpdated={handleSmsPackageUpdated}
               onPackageSaved={handlePackageSaved}
             />
           )}
+              </>
+            );
+          })()}
           
         </main>
       </div>

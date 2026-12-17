@@ -319,7 +319,13 @@ export function groupAndSortClassesByLevel(teachers = []) {
   const jhsClasses = [];
   (Array.isArray(teachers) ? teachers : []).forEach((t) => {
     if (!t?.uid || t.isAdmin || t.isSeniorSuperUser) return;
-    if (t.role === 'subject_teacher' || !t.assignedClass || t.assignedClass === 'Subject Teacher') return;
+    if (
+      t.role === 'subject_teacher' ||
+      t.role === 'bece_mock_coordinator' ||
+      t.portalType === 'bece_mock' ||
+      !t.assignedClass ||
+      t.assignedClass === 'Subject Teacher'
+    ) return;
     const clsLevel = resolveSchoolLevel(t.assignedClass, t.level);
     if (clsLevel === SCHOOL_LEVELS.PRIMARY) {
       primaryClasses.push(t);
@@ -537,7 +543,13 @@ export function computeClassSubjectTogglePlan({
     institutionNextDisabled = institutionDisabledKeys.filter((k) => k !== targetKey);
     (Array.isArray(teachers) ? teachers : []).forEach((other) => {
       if (!other?.uid || other.uid === targetClass.uid || other.isAdmin || other.isSeniorSuperUser) return;
-      if (other.role === 'subject_teacher' || !other.assignedClass || other.assignedClass === 'Subject Teacher') return;
+      if (
+        other.role === 'subject_teacher' ||
+        other.role === 'bece_mock_coordinator' ||
+        other.portalType === 'bece_mock' ||
+        !other.assignedClass ||
+        other.assignedClass === 'Subject Teacher'
+      ) return;
       const otherLevel = resolveSchoolLevel(other.assignedClass, other.level);
       if (otherLevel === SCHOOL_LEVELS.KG) return;
       const otherCurriculum = getDefaultSubjectsListForLevel(otherLevel, other.assignedClass, []);

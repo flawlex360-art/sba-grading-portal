@@ -165,6 +165,8 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
           !t.isAdmin &&
           !t.isSeniorSuperUser &&
           t.role !== 'subject_teacher' &&
+          t.role !== 'bece_mock_coordinator' &&
+          t.portalType !== 'bece_mock' &&
           t.assignedClass !== 'Subject Teacher' &&
           isPlaceholderTeacherName(t.name)
       );
@@ -477,7 +479,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
 
       for (const tDoc of snapTeachers.docs) {
         const tData = { uid: tDoc.id, ...tDoc.data() };
-        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.assignedClass === 'Subject Teacher') continue;
+        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.role === 'bece_mock_coordinator' || tData.portalType === 'bece_mock' || tData.assignedClass === 'Subject Teacher') continue;
 
         const teacherUid = tDoc.id;
         const sDoc = await getDoc(doc(db, "schools", teacherUid));
@@ -565,7 +567,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
 
       for (const tDoc of snapTeachers.docs) {
         const tData = tDoc.data();
-        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.assignedClass === 'Subject Teacher') continue;
+        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.role === 'bece_mock_coordinator' || tData.portalType === 'bece_mock' || tData.assignedClass === 'Subject Teacher') continue;
 
         const teacherUid = tDoc.id;
         const schoolRef = doc(db, "schools", teacherUid);
@@ -670,7 +672,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
       const classEntries = [];
       for (const tDoc of snapTeachers.docs) {
         const tData = { uid: tDoc.id, ...tDoc.data() };
-        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.assignedClass === 'Subject Teacher') continue;
+        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.role === 'bece_mock_coordinator' || tData.portalType === 'bece_mock' || tData.assignedClass === 'Subject Teacher') continue;
         const sSnap = await getDoc(doc(db, "schools", tDoc.id));
         if (!sSnap.exists()) continue;
         const sData = sSnap.data();

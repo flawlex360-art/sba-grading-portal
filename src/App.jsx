@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { LayoutDashboard, Users, FileSpreadsheet, Award, FileCode, Settings, Sun, Moon, Bot, Key, LogOut, Shield, ChevronDown, TrendingUp, MessageSquare } from 'lucide-react';
+import { LayoutDashboard, Users, FileSpreadsheet, Award, FileCode, Settings, Sun, Moon, Bot, Key, LogOut, Shield, ChevronDown, TrendingUp, MessageSquare, GraduationCap } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import Roster from './components/Roster';
 import ParentsSmsTab from './components/ParentsSmsTab';
 import PublicParentReportView from './components/PublicParentReportView';
+import Basic9MockPortal from './components/Basic9MockPortal';
+import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockProfile } from './utils/beceMockEngine';
 import Gradebook from './components/Gradebook';
 import KgAssessmentBook from './components/KgAssessmentBook';
 import ConsolidatedView from './components/ConsolidatedView';
@@ -96,6 +98,8 @@ export default function App() {
   const [classOwnerProfile, setClassOwnerProfile] = useState(null);
   const [rosterVersion, setRosterVersion] = useState(0);
   const rosterVersionRef = useRef(0);
+  const [schoolMockDocUid, setSchoolMockDocUid] = useState(null);
+  const [viewingMockPortal, setViewingMockPortal] = useState(false);
 
   // Database States
   const [metadata, setMetadata] = useState(null);
@@ -364,6 +368,8 @@ export default function App() {
       setRosterVersion(0);
       rosterVersionRef.current = 0;
       activeParentReportLinksRef.current = [];
+      setSchoolMockDocUid(null);
+      setViewingMockPortal(false);
 
       if (user) {
         setIsLoading(true);
@@ -462,10 +468,41 @@ export default function App() {
             // Unblock UI immediately so Admin dashboard renders with zero delay
             setIsLoading(false);
             return;
+          } else if (isBeceMockProfile(profileData)) {
+            // Dedicated Basic 9 BECE Mock Coordinator login
+            setUserProfile({
+              ...profileData,
+              role: BECE_MOCK_ROLE,
+              email: user.email,
+              institutionId: userInstId,
+            });
+            setIsLoading(false);
+            return;
           } else {
             // Teacher with valid profile
             const currentProf = profileData;
             setUserProfile(currentProf);
+
+            // If this is a Basic 9 Class Teacher (Form Master), check if the Headmaster has activated the school's Basic 9 Mock Portal
+            if (
+              currentProf?.role !== 'subject_teacher' &&
+              isBasic9ClassName(currentProf?.assignedClass) &&
+              userInstId
+            ) {
+              try {
+                const qMock = query(
+                  collection(db, "teachers"),
+                  where("institutionId", "==", userInstId),
+                  where("role", "==", BECE_MOCK_ROLE)
+                );
+                const mSnap = await getDocs(qMock);
+                if (!mSnap.empty) {
+                  setSchoolMockDocUid(mSnap.docs[0].id);
+                }
+              } catch (mockErr) {
+                console.warn("Basic 9 Mock lookup skipped:", mockErr);
+              }
+            }
 
             const classesList = buildAccessibleClasses(currentProf, user.uid);
             setAccessibleClasses(classesList);
@@ -1408,6 +1445,38 @@ if (userProfile?.isSeniorSuperUser) {
     );
   }
 
+  // 3a. Basic 9 BECE Mock Coordinator Routing (Dedicated Login OR Basic 9 Class Teacher switched to Mock Portal)
+  if (isBeceMockProfile(userProfile) || (viewingMockPortal && schoolMockDocUid)) {
+    const targetMockUid = isBeceMockProfile(userProfile) ? currentUser.uid : schoolMockDocUid;
+    return (
+      <>
+        <Basic9MockPortal
+          mockDocUid={targetMockUid}
+          institution={institution}
+          currentUser={currentUser}
+          embedded={false}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onLogout={handleLogout}
+          onBackToSba={!isBeceMockProfile(userProfile) ? () => setViewingMockPortal(false) : undefined}
+          onInstitutionUpdate={setInstitution}
+        />
+        <Toaster
+          position="top-center"
+          toastOptions={{
+            style: {
+              background: '#18181b',
+              color: '#fff',
+              fontSize: '14px',
+              borderRadius: '12px',
+              border: '1px solid #27272a'
+            }
+          }}
+        />
+      </>
+    );
+  }
+
   // 3b. Dedicated Subject Teacher with no classes allocated yet
   if (userProfile?.role === 'subject_teacher' && accessibleClasses.length === 0) {
     return (
@@ -1508,6 +1577,17 @@ if (userProfile?.isSeniorSuperUser) {
 
         {/* Global Controls */}
         <div className="flex flex-wrap items-center gap-1 sm:gap-2 max-w-full shrink-0">
+          {!isSubjectTeacherMode && schoolMockDocUid && isBasic9ClassName(activeClassEntry?.className || metadata?.classLevel || userProfile?.assignedClass) && (
+            <button
+              type="button"
+              onClick={() => setViewingMockPortal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all shrink-0"
+              title="Open Basic 9 BECE Mock Portal"
+            >
+              <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+              <span>BECE Mocks</span>
+            </button>
+          )}
           {/* User Profile Info */}
           <div className="hidden sm:flex flex-col text-right mr-2">
             <span className="text-xs font-bold text-zinc-750 dark:text-zinc-300">
