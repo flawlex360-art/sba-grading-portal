@@ -2511,6 +2511,52 @@ export default function Basic9MockPortal({
                     </p>
                   </div>
 
+                  {/* Attendance, Conduct, Interest & Teacher's Remarks */}
+                  {(() => {
+                    const attDisplay = formatReportAttendanceValue(activeReportCandidate.attendance);
+                    const daysOpen = activeMock.timesOpen || DEFAULT_TIMES_OPEN;
+                    const fallbackRemark = activeReportCandidate.isGesPass
+                      ? 'Good effort; keep preparing steadily for BECE.'
+                      : 'Requires focused daily revision and remedial coaching before BECE.';
+                    return (
+                      <div className="space-y-2.5 text-xs pt-1">
+                        <div className="grid sm:grid-cols-2 gap-x-8 gap-y-2">
+                          <div className="flex gap-2 items-baseline">
+                            <span className="font-bold uppercase shrink-0">ATTENDANCE:</span>
+                            <span className="border-b border-zinc-400 flex-1 pb-0.5 font-medium">
+                              {attDisplay ? (
+                                `${attDisplay} out of ${daysOpen}`
+                              ) : (
+                                <>
+                                  <span className="inline-block w-10 border-b border-black mr-1.5" />
+                                  out of {daysOpen}
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex gap-2 items-baseline">
+                            <span className="font-bold uppercase shrink-0">CONDUCT:</span>
+                            <span className="border-b border-zinc-400 flex-1 pb-0.5 font-medium">
+                              {activeReportCandidate.conduct || 'Respectful and attentive'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex gap-2 items-baseline">
+                          <span className="font-bold uppercase shrink-0">INTEREST:</span>
+                          <span className="border-b border-zinc-400 flex-1 pb-0.5 font-medium">
+                            {activeReportCandidate.interest || '—'}
+                          </span>
+                        </div>
+                        <div className="flex gap-2 items-baseline">
+                          <span className="font-bold uppercase shrink-0">TEACHER&apos;S REMARKS:</span>
+                          <span className="border-b border-zinc-400 flex-1 pb-0.5 font-medium">
+                            {activeReportCandidate.remarks || fallbackRemark}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Advisory Box */}
                   <div className="rounded border border-zinc-400 bg-zinc-50 p-3 text-xs space-y-1">
                     <div className="font-bold uppercase text-[11px]">BECE Readiness Advisory for Parent/Guardian:</div>
