@@ -343,6 +343,85 @@ export function createNewMockEntry(mockNumber = 1, overrides = {}) {
   };
 }
 
+/**
+ * Counts how many score cells and distinct candidates have entered scores (or ABS) in a mock.
+ * Used to give Headmasters clear safety feedback before permanently deleting a mock.
+ */
+export function countMockEnteredScores(mock) {
+  const scoresMap = mock?.scores && typeof mock.scores === 'object' ? mock.scores : {};
+  const entryMode = mock?.entryMode || BECE_ENTRY_MODES.TOTAL_100;
+  let totalCells = 0;
+  const candidateSns = new Set();
+
+  for (const subjectScores of Object.values(scoresMap)) {
+    if (!subjectScores || typeof subjectScores !== 'object') continue;
+    for (const [snKey, rawCell] of Object.entries(subjectScores)) {
+      const resolved = resolveMockScoreCell(rawCell, entryMode);
+      if (resolved.isEntered || resolved.isAbsent) {
+        totalCells += 1;
+        candidateSns.add(String(snKey));
+      }
+    }
+  }
+
+  return {
+    totalCells,
+    candidatesWithScores: candidateSns.size,
+  };
+}
+
+/**
+ * Pure helper to safely remove an accidentally created mock from a Basic 9 Mock Portal payload.
+ * Prevents deleting the last remaining mock and picks the nearest remaining mock if activeMockId was deleted.
+ */
+export function removeMockFromPortalData(portalData, mockIdToDelete) {
+  const mocksMap = portalData?.mocks && typeof portalData.mocks === 'object' ? portalData.mocks : {};
+  const existingKeys = Object.keys(mocksMap);
+
+  if (!mockIdToDelete || !Object.prototype.hasOwnProperty.call(mocksMap, mockIdToDelete)) {
+    return { ok: false, error: 'Selected mock could not be found.' };
+  }
+  if (existingKeys.length <= 1) {
+    return {
+      ok: false,
+      error: 'You cannot delete the only remaining mock. At least one mock is required.',
+    };
+  }
+
+  const orderedBefore = Object.values(mocksMap).sort((a, b) => {
+    const na = Number(a?.number) || parseInt(String(a?.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = Number(b?.number) || parseInt(String(b?.id || '').replace(/\D/g, ''), 10) || 0;
+    return na - nb;
+  });
+  const deletedIdx = orderedBefore.findIndex((m) => m?.id === mockIdToDelete);
+  const deletedMock = mocksMap[mockIdToDelete];
+
+  const nextMocks = {};
+  for (const [k, v] of Object.entries(mocksMap)) {
+    if (k !== mockIdToDelete) {
+      nextMocks[k] = v;
+    }
+  }
+
+  const remainingOrdered = orderedBefore.filter((m) => m?.id !== mockIdToDelete);
+  let nextActiveMockId = portalData.activeMockId;
+  if (!nextActiveMockId || nextActiveMockId === mockIdToDelete || !nextMocks[nextActiveMockId]) {
+    const fallbackIdx = Math.max(0, Math.min(deletedIdx - 1, remainingOrdered.length - 1));
+    nextActiveMockId = remainingOrdered[fallbackIdx]?.id || Object.keys(nextMocks)[0];
+  }
+
+  return {
+    ok: true,
+    deletedMock,
+    nextActiveMockId,
+    nextData: {
+      ...portalData,
+      mocks: nextMocks,
+      activeMockId: nextActiveMockId,
+    },
+  };
+}
+
 export function createInitialMockPortalData({
   coordinatorName = 'Basic 9 Mock Coordinator',
   schoolName = '',

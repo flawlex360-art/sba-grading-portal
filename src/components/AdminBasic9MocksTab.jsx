@@ -400,6 +400,7 @@ export default function AdminBasic9MocksTab({
         institution={institution}
         currentUser={adminUser}
         embedded={true}
+        canDeleteMock={true}
         onInstitutionUpdate={onInstitutionUpdate}
       />
     </div>

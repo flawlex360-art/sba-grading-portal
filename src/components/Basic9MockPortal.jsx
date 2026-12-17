@@ -38,6 +38,8 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
+  deleteField,
   collection,
   query,
   where,
@@ -53,11 +55,13 @@ import {
   buildBeceMockParentSnapshot,
   computeMockAnalysis,
   computeMockProgression,
+  countMockEnteredScores,
   createInitialMockPortalData,
   createNewMockEntry,
   generateSequentialIndexNumbers,
   isBasic9ClassName,
   normalizeMockSubjects,
+  removeMockFromPortalData,
   resolveMockScoreCell,
   syncCandidatesFromBs9Rosters,
 } from '../utils/beceMockEngine';
@@ -133,6 +137,7 @@ export default function Basic9MockPortal({
   institution = null,
   currentUser = null,
   embedded = false,
+  canDeleteMock = false,
   theme = 'light',
   onToggleTheme,
   onLogout,
@@ -181,6 +186,10 @@ export default function Basic9MockPortal({
   const [archiving, setArchiving] = useState(false);
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [nextAcademicYear, setNextAcademicYear] = useState('2027/2028');
+
+  // Headmaster-only Delete Mock modal state
+  const [deleteMockTarget, setDeleteMockTarget] = useState(null);
+  const [deletingMock, setDeletingMock] = useState(false);
 
   const saveTimerRef = useRef(null);
   const latestDataRef = useRef(null);
@@ -390,6 +399,64 @@ export default function Basic9MockPortal({
       { immediate: true }
     );
     toast.success(`Created ${newMock.title}!`);
+  };
+
+  const handleRequestDeleteMock = (mockObj) => {
+    if (!canDeleteMock) return;
+    if (orderedMocks.length <= 1) {
+      toast.error('At least one mock is required and cannot be deleted.');
+      return;
+    }
+    if (!mockObj?.id) return;
+    setDeleteMockTarget(mockObj);
+  };
+
+  const handleConfirmDeleteMock = async () => {
+    if (!canDeleteMock || !deleteMockTarget?.id || !mockDocUid || !db) return;
+    const baseData = latestDataRef.current || portalData;
+    const result = removeMockFromPortalData(baseData, deleteMockTarget.id);
+    if (!result.ok) {
+      toast.error(result.error || 'Could not delete mock.');
+      setDeleteMockTarget(null);
+      return;
+    }
+
+    setDeletingMock(true);
+    setSaveState('saving');
+    try {
+      // Flush any pending debounced edits first so they don't race or revive the deleted mock
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+        await setDoc(
+          doc(db, 'schools', mockDocUid),
+          {
+            ...baseData,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      }
+
+      // Explicitly remove the mock map key in Firestore (setDoc merge:true cannot delete keys)
+      await updateDoc(doc(db, 'schools', mockDocUid), {
+        [`mocks.${deleteMockTarget.id}`]: deleteField(),
+        activeMockId: result.nextActiveMockId,
+        updatedAt: new Date().toISOString(),
+      });
+
+      latestDataRef.current = result.nextData;
+      setPortalData(result.nextData);
+      setSaveState('synced');
+      setDeleteMockTarget(null);
+      toast.success(`Deleted ${result.deletedMock?.title || 'mock'} permanently.`);
+    } catch (err) {
+      console.error('Failed to delete mock:', err);
+      setSaveState('error');
+      toast.error('Failed to delete mock from cloud. Please try again.');
+    } finally {
+      setDeletingMock(false);
+    }
   };
 
   const handleUpdateActiveMockField = (field, value) => {
@@ -1018,6 +1085,7 @@ export default function Basic9MockPortal({
     return (
       String(c.name || '').toLowerCase().includes(q) ||
       String(c.indexNumber || '').toLowerCase().includes(q) ||
+      String(c.parentName || '').toLowerCase().includes(q) ||
       String(c.parentPhone || '').toLowerCase().includes(q)
     );
   });
@@ -1122,6 +1190,17 @@ export default function Basic9MockPortal({
             <Plus className="w-3.5 h-3.5" />
             New Mock
           </button>
+          {canDeleteMock && orderedMocks.length > 1 && (
+            <button
+              type="button"
+              onClick={() => handleRequestDeleteMock(activeMock)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 whitespace-nowrap transition-colors"
+              title={`Delete ${activeMock.title} (Headmaster only)`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete {activeMock.title}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-xs">
@@ -1241,14 +1320,26 @@ export default function Basic9MockPortal({
                     Configure exam dates, score entry mode (100% total vs Paper 1 + Paper 2 split), and BECE grading scale for this mock.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setArchiveModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  Archive Year Cohort
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {canDeleteMock && orderedMocks.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRequestDeleteMock(activeMock)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete {activeMock.title}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setArchiveModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    Archive Year Cohort
+                  </button>
+                </div>
               </div>
 
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1553,10 +1644,11 @@ export default function Basic9MockPortal({
                   <thead className="bg-zinc-100 dark:bg-zinc-900 text-zinc-500 uppercase font-bold border-b border-zinc-200 dark:border-zinc-800">
                     <tr>
                       <th className="px-3 py-2.5 w-10">#</th>
-                      <th className="px-3 py-2.5 w-36">WAEC Index No.</th>
+                      <th className="px-3 py-2.5 w-32">WAEC Index No.</th>
                       <th className="px-3 py-2.5">Candidate Name</th>
                       <th className="px-3 py-2.5 w-20">Sex</th>
-                      <th className="px-3 py-2.5 w-36">Parent Phone</th>
+                      <th className="px-3 py-2.5 w-44">Parent / Guardian</th>
+                      <th className="px-3 py-2.5 w-32">Parent Phone</th>
                       <th className="px-3 py-2.5 w-28 text-center">Absent ({activeMock.title})</th>
                       <th className="px-3 py-2.5 w-12 text-center">Del</th>
                     </tr>
@@ -1564,7 +1656,7 @@ export default function Basic9MockPortal({
                   <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                     {filteredCandidates.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-zinc-400">
+                        <td colSpan={8} className="p-8 text-center text-zinc-400">
                           No candidates yet. Tap <strong>1-Click Sync from Basic 9 Roster</strong> above to import your BS. 9 learners instantly.
                         </td>
                       </tr>
@@ -1605,6 +1697,15 @@ export default function Basic9MockPortal({
                                 <option value="M">M</option>
                                 <option value="F">F</option>
                               </select>
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                value={cand.parentName || ''}
+                                onChange={(e) => handleCandidateFieldEdit(cand.sn, 'parentName', e.target.value)}
+                                placeholder="Parent/Guardian Name"
+                                className="w-full px-2 py-1 rounded border border-zinc-200 dark:border-zinc-800 bg-transparent text-xs"
+                              />
                             </td>
                             <td className="px-3 py-2">
                               <input
@@ -2828,6 +2929,91 @@ export default function Basic9MockPortal({
           </div>
         </div>
       )}
+
+      {/* Headmaster-Only Delete Mock Confirmation Modal */}
+      {canDeleteMock && deleteMockTarget && (() => {
+        const stats = countMockEnteredScores(deleteMockTarget);
+        const hasScores = stats.totalCells > 0;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => !deletingMock && setDeleteMockTarget(null)}
+          >
+            <div
+              className="bg-white dark:bg-[#0c0c0f] w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <Trash2 className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-900 dark:text-white">
+                      Delete {deleteMockTarget.title || 'Mock'}?
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Headmaster action • Permanent cloud removal
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingMock}
+                  onClick={() => setDeleteMockTarget(null)}
+                  className="p-1 text-zinc-400 hover:text-zinc-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {hasScores ? (
+                <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 p-3 text-xs text-rose-800 dark:text-rose-200 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                    Warning: Entered scores will be lost!
+                  </div>
+                  <p className="leading-relaxed">
+                    <strong>{deleteMockTarget.title}</strong> currently has{' '}
+                    <strong>{stats.totalCells} entered score(s)</strong> across{' '}
+                    <strong>{stats.candidatesWithScores} candidate(s)</strong>. Deleting it will permanently remove all scores, attendance, and remarks recorded for this mock. Candidates on the roster will remain safe.
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 p-3 text-xs text-emerald-800 dark:text-emerald-200 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                    Safe to delete (0 scores entered)
+                  </div>
+                  <p className="leading-relaxed">
+                    <strong>{deleteMockTarget.title}</strong> has no scores entered yet. Deleting it will cleanly remove it from the mock list without affecting your other mocks or Basic 9 candidates.
+                  </p>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingMock}
+                  onClick={() => setDeleteMockTarget(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-bold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingMock}
+                  onClick={handleConfirmDeleteMock}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50 shadow-sm"
+                >
+                  {deletingMock ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {deletingMock ? 'Deleting...' : 'Delete Permanently'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Year-End Archive Cohort Modal */}
       {archiveModalOpen && (
