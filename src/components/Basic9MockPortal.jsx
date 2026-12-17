@@ -2046,23 +2046,21 @@ export default function Basic9MockPortal({
 
             <div className="glass-card overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-[11px] border-collapse">
+                <table className="w-full text-[13px] border-collapse">
                   <thead className="bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 uppercase font-bold border-b border-zinc-300 dark:border-zinc-700">
                     <tr>
-                      <th className="px-2 py-2 text-center">Pos</th>
-                      <th className="px-2 py-2 text-center">Index No.</th>
-                      <th className="px-2.5 py-2 text-left min-w-[160px]">Candidate Name</th>
-                      <th className="px-1.5 py-2 text-center">Sex</th>
+                      <th className="px-2.5 py-2.5 text-center">Index No.</th>
+                      <th className="px-3 py-2.5 text-left min-w-[180px]">Candidate Name</th>
+                      <th className="px-2 py-2.5 text-center">Sex</th>
                       {activeSubjects.map((sub) => (
-                        <th key={sub.key} className="px-1.5 py-2 text-center whitespace-nowrap">
+                        <th key={sub.key} className="px-2 py-2.5 text-center whitespace-nowrap">
                           <div>{sub.short}</div>
-                          <div className="text-[9px] font-normal text-zinc-500">{sub.group === 'CORE' ? 'Core' : 'Elec'}</div>
+                          <div className="text-[11px] font-normal text-zinc-500">{sub.group === 'CORE' ? 'Core' : 'Elec'}</div>
                         </th>
                       ))}
-                      <th className="px-2 py-2 text-center">Total</th>
-                      <th className="px-2 py-2 text-center">Avg%</th>
-                      <th className="px-2 py-2 text-center">Agg</th>
-                      <th className="px-2.5 py-2 text-left">Standing</th>
+                      <th className="px-2.5 py-2.5 text-center">Agg</th>
+                      <th className="px-3 py-2.5 text-left">Standing</th>
+                      <th className="px-2.5 py-2.5 text-center">Pos</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -2077,29 +2075,26 @@ export default function Basic9MockPortal({
                             : ''
                         }
                       >
-                        <td className="px-2 py-1.5 text-center font-bold">{cand.position}</td>
-                        <td className="px-2 py-1.5 text-center font-mono text-zinc-500">{cand.indexNumber || '—'}</td>
-                        <td className="px-2.5 py-1.5 font-bold text-zinc-900 dark:text-zinc-100">{cand.name}</td>
-                        <td className="px-1.5 py-1.5 text-center">{cand.gender || '—'}</td>
+                        <td className="px-2.5 py-2 text-center font-mono text-zinc-500">{cand.indexNumber || '—'}</td>
+                        <td className="px-3 py-2 font-bold text-zinc-900 dark:text-zinc-100">{cand.name}</td>
+                        <td className="px-2 py-2 text-center">{cand.gender || '—'}</td>
                         {activeSubjects.map((sub) => {
                           const s = cand.subjects[sub.key];
                           return (
                             <td
                               key={sub.key}
-                              className={`px-1.5 py-1.5 text-center font-mono ${
+                              className={`px-2 py-2 text-center font-mono ${
                                 s?.isBestSix ? 'font-bold text-zinc-900 dark:text-white' : 'text-zinc-500'
                               }`}
                             >
-                              {s?.isEntered ? `${Math.round(s.score)}(${s.grade})` : s?.isAbsent ? 'ABS' : '—'}
+                              {s?.isEntered ? String(s.grade) : s?.isAbsent ? 'ABS' : '—'}
                             </td>
                           );
                         })}
-                        <td className="px-2 py-1.5 text-center font-bold tabular-nums">{cand.isSat ? cand.totalScore : '—'}</td>
-                        <td className="px-2 py-1.5 text-center tabular-nums">{cand.isSat ? `${cand.meanAverage}%` : '—'}</td>
-                        <td className="px-2 py-1.5 text-center font-black tabular-nums">{cand.aggregate ?? '—'}</td>
-                        <td className="px-2.5 py-1.5">
+                        <td className="px-2.5 py-2 text-center font-black tabular-nums">{cand.aggregate ?? '—'}</td>
+                        <td className="px-3 py-2">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                               cand.isGesPass
                                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                                 : cand.isNearPass
@@ -2110,23 +2105,23 @@ export default function Basic9MockPortal({
                             {cand.gesStanding}
                           </span>
                         </td>
+                        <td className="px-2.5 py-2 text-center font-bold">{cand.position}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot className="bg-zinc-100 dark:bg-zinc-900 font-bold border-t-2 border-zinc-400 dark:border-zinc-700">
                     <tr>
-                      <td colSpan={4} className="px-3 py-2 text-right uppercase">
-                        Class Mean / Averages:
+                      <td colSpan={3} className="px-3 py-2.5 text-right uppercase">
+                        Class Mean Grade:
                       </td>
                       {analysis.subjectAnalytics.map((sa) => (
-                        <td key={sa.key} className="px-1.5 py-2 text-center font-mono">
-                          {sa.isWritten ? `${sa.meanScore}%` : '—'}
+                        <td key={sa.key} className="px-2 py-2.5 text-center font-mono">
+                          {sa.isWritten && sa.meanGrade !== null ? sa.meanGrade : '—'}
                         </td>
                       ))}
-                      <td className="px-2 py-2 text-center font-mono">{analysis.overview.sat > 0 ? analysis.overview.meanTotal : '—'}</td>
-                      <td className="px-2 py-2 text-center">-</td>
-                      <td className="px-2 py-2 text-center font-black">{analysis.overview.meanAggregate ?? '—'}</td>
-                      <td className="px-2.5 py-2 text-left">Mean Agg</td>
+                      <td className="px-2.5 py-2.5 text-center font-black">{analysis.overview.meanAggregate ?? '—'}</td>
+                      <td className="px-3 py-2.5 text-left">Mean Agg</td>
+                      <td className="px-2.5 py-2.5 text-center">—</td>
                     </tr>
                   </tfoot>
                 </table>

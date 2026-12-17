@@ -643,8 +643,9 @@ export async function generateMockReportCardsPdf({
 
 /**
  * 2. MASTER AGGREGATE BROADSHEET PDF (A4 Landscape — Ranked Best to Worst)
- * Replicates attached Sample 2 with Score(Grade) cells, auto multi-page continuation headers,
- * Class Mean / Averages footer row, and Form Master + Headmaster Signatures.
+ * Grades-only WAEC/GES broadsheet (marks removed), Position in the last column,
+ * +2pt larger readable typography, auto multi-page continuation headers,
+ * Class Mean Grade footer row, and Form Master + Headmaster Signatures.
  */
 export async function generateMockBroadsheetPdf({
   candidates = [],
@@ -688,21 +689,18 @@ export async function generateMockBroadsheetPdf({
   const headTeacherName = resolveHeadTeacherName(institution, metadata).toUpperCase();
   const coordinatorName = String(metadata?.coordinatorName || metadata?.teacherName || '').trim().toUpperCase();
 
-  // Dynamic column geometry (handles 9, 10, or 11 subjects cleanly)
+  // Dynamic column geometry for grades-only layout with +2pt typography & Pos in last column
   const subCount = computed.subjects.length;
-  const wPos = 10.5;
-  const wIdx = 22.0;
-  const wName = subCount <= 9 ? 44.0 : 38.0;
-  const wSex = 8.5;
-  const wTotal = 13.5;
-  const wAvg = 13.0;
-  const wAgg = 12.0;
-  const wStanding = 27.5;
-  const fixedW = wPos + wIdx + wName + wSex + wTotal + wAvg + wAgg + wStanding;
+  const wIdx = 28.0;
+  const wName = subCount <= 9 ? 65.0 : 54.0;
+  const wSex = 11.0;
+  const wAgg = 16.0;
+  const wStanding = 34.0;
+  const wPos = 14.0;
+  const fixedW = wIdx + wName + wSex + wAgg + wStanding + wPos;
   const wSub = (usableW - fixedW) / Math.max(subCount, 1);
 
   const columns = [
-    { label: 'Pos', subLabel: '', w: wPos, align: 'center' },
     { label: 'Index No.', subLabel: '', w: wIdx, align: 'center' },
     { label: 'Candidate Name', subLabel: '', w: wName, align: 'left' },
     { label: 'Sex', subLabel: '', w: wSex, align: 'center' },
@@ -712,14 +710,13 @@ export async function generateMockBroadsheetPdf({
       w: wSub,
       align: 'center',
     })),
-    { label: 'Total', subLabel: `(${computed.overview.maxPossibleTotal})`, w: wTotal, align: 'center' },
-    { label: 'Avg', subLabel: '(%)', w: wAvg, align: 'center' },
     { label: 'BECE', subLabel: 'Agg', w: wAgg, align: 'center' },
     { label: 'Standing', subLabel: '', w: wStanding, align: 'left' },
+    { label: 'Pos', subLabel: '', w: wPos, align: 'center' },
   ];
 
   const drawBroadsheetHeader = (startY) => {
-    const hdrH = 9.0;
+    const hdrH = 11.0;
     pdf.setFillColor(244, 244, 245);
     pdf.setDrawColor(0, 0, 0);
     pdf.setLineWidth(0.35);
@@ -729,58 +726,61 @@ export async function generateMockBroadsheetPdf({
     pdf.setTextColor(0, 0, 0);
     columns.forEach((col, i) => {
       if (i > 0) pdf.line(cx, startY, cx, startY + hdrH);
-      const tx = col.align === 'center' ? cx + col.w / 2 : cx + 1.6;
-      pdf.setFont('helvetica', 'bold');
+      const tx = col.align === 'center' ? cx + col.w / 2 : cx + 1.8;
       if (col.subLabel) {
-        pdf.setFontSize(7.2);
-        pdf.text(col.label, tx, startY + 4.0, { align: col.align });
+        pdf.setFont('helvetica', 'bold');
+        drawFittedText(pdf, col.label, tx, startY + 4.8, col.w - 1.6, 9.2, 7.6, col.align);
         pdf.setFont('helvetica', 'normal');
-        pdf.setFontSize(6.2);
-        pdf.text(col.subLabel, tx, startY + 7.4, { align: col.align });
+        drawFittedText(pdf, col.subLabel, tx, startY + 9.1, col.w - 1.6, 8.2, 7.0, col.align);
       } else {
-        pdf.setFontSize(7.2);
-        pdf.text(col.label, tx, startY + 5.6, { align: col.align });
+        pdf.setFont('helvetica', 'bold');
+        drawFittedText(pdf, col.label, tx, startY + 6.8, col.w - 2.0, 9.2, 7.8, col.align);
       }
       cx += col.w;
     });
     return startY + hdrH;
   };
 
-  // --- Page 1 Title Block ---
-  const topY = 8.0;
-  const logoSize = 15.5;
-  if (coaAsset) addContainedEmblem(pdf, coaAsset, marginX + 3, topY, logoSize, logoSize, 'bs_coa');
-  if (crestAsset) addContainedEmblem(pdf, crestAsset, marginX + usableW - logoSize - 3, topY, logoSize, logoSize, 'bs_crest');
+  // --- Page 1 Title Block (+2pt across all header lines) ---
+  const topY = 7.5;
+  const logoSize = 16.5;
+  if (coaAsset) addContainedEmblem(pdf, coaAsset, marginX + 2.5, topY, logoSize, logoSize, 'bs_coa');
+  if (crestAsset) addContainedEmblem(pdf, crestAsset, marginX + usableW - logoSize - 2.5, topY, logoSize, logoSize, 'bs_crest');
 
+  const headerTextMaxW = usableW - (logoSize + 10) * 2;
   pdf.setTextColor(0, 0, 0);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(9.5);
   const topLine = district ? `GHANA EDUCATION SERVICE  •  ${district}` : 'GHANA EDUCATION SERVICE';
-  pdf.text(topLine, centerX, topY + 3.6, { align: 'center' });
+  drawFittedText(pdf, topLine, centerX, topY + 4.2, headerTextMaxW, 11.5, 9.2, 'center');
 
-  pdf.setFontSize(13.5);
-  pdf.text(schoolName, centerX, topY + 9.2, { align: 'center' });
+  drawFittedText(pdf, schoolName, centerX, topY + 10.4, headerTextMaxW, 15.5, 12.0, 'center');
 
-  pdf.setFontSize(9.2);
-  pdf.text(
-    `BASIC 9 — ${mockTitle} ANALYSIS & MASTER AGGREGATE SHEET (RANKED BEST TO WORST)`,
+  drawFittedText(
+    pdf,
+    `BASIC 9 — ${mockTitle} GRADES & MASTER AGGREGATE SHEET (RANKED BEST TO WORST)`,
     centerX,
-    topY + 13.8,
-    { align: 'center' }
+    topY + 15.4,
+    headerTextMaxW,
+    11.2,
+    9.2,
+    'center'
   );
 
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(7.8);
-  pdf.text(
+  drawFittedText(
+    pdf,
     `Academic Year: ${academicYear} | No. On Roll: ${computed.overview.registered} | Sat: ${computed.overview.sat} | Pass Rate (Agg 6–30): ${computed.overview.pass6to30Rate}% (${computed.overview.pass6to30Count}/${computed.overview.sat}) | Aggregate = 4 Core + Best 2 Electives`,
     centerX,
-    topY + 17.8,
-    { align: 'center' }
+    topY + 20.0,
+    usableW - 4,
+    9.8,
+    8.0,
+    'center'
   );
 
-  let y = drawBroadsheetHeader(topY + 20.8);
-  const rowH = 5.4;
-  const maxContentY = pageH - 12.0;
+  let y = drawBroadsheetHeader(topY + 23.0);
+  const rowH = 6.4;
+  const maxContentY = pageH - 11.0;
 
   computed.rankedCandidates.forEach((cand) => {
     if (y + rowH > maxContentY) {
@@ -797,7 +797,6 @@ export async function generateMockBroadsheetPdf({
     }
 
     const rowCells = [
-      { text: cand.position || '—', bold: true },
       { text: cand.indexNumber || '—', bold: false },
       { text: String(cand.name || '').toUpperCase(), bold: true },
       { text: cand.gender || '—', bold: false },
@@ -805,87 +804,85 @@ export async function generateMockBroadsheetPdf({
         const s = cand.subjects[sub.key];
         if (!s || (!s.isEntered && !s.isAbsent)) return { text: '—', bold: false };
         if (s.isAbsent) return { text: 'ABS', bold: false };
-        return { text: `${Math.round(s.score)}(${s.grade})`, bold: false };
+        return { text: String(s.grade), bold: Boolean(s.isBestSix) };
       }),
-      { text: cand.isSat ? String(cand.totalScore) : '—', bold: true },
-      { text: cand.isSat ? `${cand.meanAverage}%` : '—', bold: false },
       { text: cand.aggregate !== null ? String(cand.aggregate) : '—', bold: true },
       { text: cand.gesStanding, bold: cand.isGesPass },
+      { text: cand.position || '—', bold: true },
     ];
 
     let rx = marginX;
-    const textY = y + rowH / 2 + 1.05;
+    const textY = y + rowH / 2 + 1.25;
     pdf.setLineWidth(0.2);
     pdf.setDrawColor(0, 0, 0);
     rowCells.forEach((cell, ci) => {
       const col = columns[ci];
       if (ci > 0) pdf.line(rx, y, rx, y + rowH);
       pdf.setFont('helvetica', cell.bold ? 'bold' : 'normal');
-      const tx = col.align === 'center' ? rx + col.w / 2 : rx + 1.5;
-      drawFittedText(pdf, cell.text, tx, textY, col.w - 2.4, 7.1, 5.6, col.align);
+      const tx = col.align === 'center' ? rx + col.w / 2 : rx + 1.8;
+      drawFittedText(pdf, cell.text, tx, textY, col.w - 2.4, 9.1, 7.6, col.align);
       rx += col.w;
     });
     y += rowH;
   });
 
-  // --- Bottom CLASS MEAN / AVERAGES Row + Signatures ---
-  if (y + rowH + 22 > pageH - 8) {
+  // --- Bottom CLASS MEAN GRADE Row + Signatures ---
+  const meanH = 7.4;
+  if (y + meanH + 24 > pageH - 8) {
     pdf.addPage();
     y = drawBroadsheetHeader(10.0);
   }
 
-  const meanH = 6.2;
   pdf.setFillColor(244, 244, 245);
   pdf.setDrawColor(0, 0, 0);
   pdf.setLineWidth(0.4);
   pdf.rect(marginX, y, usableW, meanH, 'FD');
 
-  const labelSpanW = wPos + wIdx + wName + wSex;
+  const labelSpanW = wIdx + wName + wSex;
+  const meanTextY = y + meanH / 2 + 1.25;
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(7.2);
-  pdf.text('CLASS MEAN / AVERAGES:', marginX + labelSpanW - 2.0, y + 4.1, { align: 'right' });
+  drawFittedText(pdf, 'CLASS MEAN GRADE:', marginX + labelSpanW - 2.2, meanTextY, labelSpanW - 4, 9.2, 7.8, 'right');
 
   let mx = marginX + labelSpanW;
   computed.subjectAnalytics.forEach((sa) => {
     pdf.line(mx, y, mx, y + meanH);
-    const val = sa.isWritten ? `${sa.meanScore}%` : '—';
-    drawFittedText(pdf, val, mx + wSub / 2, y + 4.1, wSub - 1.6, 7.0, 5.6, 'center');
+    const val = sa.isWritten && sa.meanGrade !== null ? String(sa.meanGrade) : '—';
+    drawFittedText(pdf, val, mx + wSub / 2, meanTextY, wSub - 1.6, 9.0, 7.6, 'center');
     mx += wSub;
   });
 
-  // Total, Avg, Mean Agg, Label
+  // Mean Agg, Standing label, Pos dash
   const summaryTail = [
-    { w: wTotal, text: computed.overview.sat > 0 ? String(computed.overview.meanTotal) : '—' },
-    { w: wAvg, text: '-' },
-    { w: wAgg, text: computed.overview.meanAggregate !== null ? String(computed.overview.meanAggregate) : '—' },
+    { w: wAgg, text: computed.overview.meanAggregate !== null ? String(computed.overview.meanAggregate) : '—', align: 'center' },
     { w: wStanding, text: 'Mean Agg', align: 'left' },
+    { w: wPos, text: '—', align: 'center' },
   ];
   summaryTail.forEach((item) => {
     pdf.line(mx, y, mx, y + meanH);
     const align = item.align || 'center';
-    const tx = align === 'center' ? mx + item.w / 2 : mx + 1.6;
-    drawFittedText(pdf, item.text, tx, y + 4.1, item.w - 2.2, 7.1, 5.8, align);
+    const tx = align === 'center' ? mx + item.w / 2 : mx + 1.8;
+    drawFittedText(pdf, item.text, tx, meanTextY, item.w - 2.4, 9.1, 7.8, align);
     mx += item.w;
   });
 
-  y += meanH + 14.0;
+  y += meanH + 15.0;
   const sigLeftX = marginX + usableW * 0.25;
   const sigRightX = marginX + usableW * 0.75;
   pdf.setLineWidth(0.45);
-  pdf.line(sigLeftX - 28, y, sigLeftX + 28, y);
-  pdf.line(sigRightX - 28, y, sigRightX + 28, y);
+  pdf.line(sigLeftX - 32, y, sigLeftX + 32, y);
+  pdf.line(sigRightX - 32, y, sigRightX + 32, y);
 
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(7.8);
-  pdf.text('FORM MASTER / CLASS TEACHER', sigLeftX, y + 4.0, { align: 'center' });
-  pdf.text("HEADMASTER'S SIGNATURE & STAMP", sigRightX, y + 4.0, { align: 'center' });
+  pdf.setFontSize(9.8);
+  pdf.text('FORM MASTER / CLASS TEACHER', sigLeftX, y + 4.8, { align: 'center' });
+  pdf.text("HEADMASTER'S SIGNATURE & STAMP", sigRightX, y + 4.8, { align: 'center' });
   if (coordinatorName && coordinatorName !== 'BASIC 9 MOCK COORDINATOR') {
-    pdf.setFontSize(7.6);
-    pdf.text(coordinatorName, sigLeftX, y + 7.6, { align: 'center' });
+    pdf.setFontSize(9.6);
+    pdf.text(coordinatorName, sigLeftX, y + 9.2, { align: 'center' });
   }
   if (headTeacherName) {
-    pdf.setFontSize(7.6);
-    pdf.text(headTeacherName, sigRightX, y + 7.6, { align: 'center' });
+    pdf.setFontSize(9.6);
+    pdf.text(headTeacherName, sigRightX, y + 9.2, { align: 'center' });
   }
 
   const resolvedFilename =

@@ -59,31 +59,30 @@ export async function exportMockAnalysisToExcel({
   wb.creator = 'WebSBA Basic 9 Mock Portal';
   wb.created = new Date();
 
-  // Sheet 1: Master Aggregate Broadsheet
+  // Sheet 1: Master Aggregate Broadsheet (Grades Only, Position in Last Column)
   const wsBs = wb.addWorksheet('Master Broadsheet');
-  const titleRow = wsBs.addRow([`${schoolName.toUpperCase()} — BASIC 9 ${mockTitle.toUpperCase()} MASTER AGGREGATE SHEET`]);
-  titleRow.font = { bold: true, size: 13 };
-  wsBs.addRow([
+  const titleRow = wsBs.addRow([`${schoolName.toUpperCase()} — BASIC 9 ${mockTitle.toUpperCase()} GRADES & MASTER AGGREGATE SHEET`]);
+  titleRow.font = { bold: true, size: 15 };
+  const subTitleRow = wsBs.addRow([
     `Academic Year: ${metadata?.academicYear || ''} | Roll: ${computed.overview.registered} | Sat: ${computed.overview.sat} | GES Pass (6-30): ${computed.overview.pass6to30Rate}%`,
   ]);
+  subTitleRow.font = { size: 12 };
   wsBs.addRow([]);
 
   const bsHdr = wsBs.addRow([
-    'Pos',
     'Index No.',
     'Candidate Name',
     'Sex',
     ...computed.subjects.map((s) => `${s.short} (${s.group === 'CORE' ? 'Core' : 'Elec'})`),
-    `Total (${computed.overview.maxPossibleTotal})`,
-    'Avg (%)',
     'BECE Agg',
     'Standing',
+    'Pos',
   ]);
   styleHeaderRow(bsHdr);
+  bsHdr.font = { bold: true, size: 12 };
 
   computed.rankedCandidates.forEach((c) => {
-    wsBs.addRow([
-      c.position,
+    const r = wsBs.addRow([
       c.indexNumber || '',
       c.name,
       c.gender || '',
@@ -91,27 +90,26 @@ export async function exportMockAnalysisToExcel({
         const info = c.subjects[s.key];
         if (!info || (!info.isEntered && !info.isAbsent)) return '-';
         if (info.isAbsent) return 'ABS';
-        return `${Math.round(info.score)}(${info.grade})`;
+        return info.grade;
       }),
-      c.isSat ? c.totalScore : '-',
-      c.isSat ? `${c.meanAverage}%` : '-',
       c.aggregate !== null ? c.aggregate : '-',
       c.gesStanding,
+      c.position,
     ]);
+    r.font = { size: 12 };
   });
 
   const meanRow = wsBs.addRow([
     '',
+    'CLASS MEAN GRADE',
     '',
-    'CLASS MEAN / AVERAGES',
-    '',
-    ...computed.subjectAnalytics.map((sa) => (sa.isWritten ? `${sa.meanScore}%` : '-')),
-    computed.overview.sat > 0 ? computed.overview.meanTotal : '-',
-    '-',
+    ...computed.subjectAnalytics.map((sa) => (sa.isWritten && sa.meanGrade !== null ? sa.meanGrade : '-')),
     computed.overview.meanAggregate !== null ? computed.overview.meanAggregate : '-',
     'Mean Agg',
+    '-',
   ]);
   styleHeaderRow(meanRow);
+  meanRow.font = { bold: true, size: 12 };
   autoFitColumns(wsBs);
 
   // Sheet 2: GES Statistical Summary & Gender Breakdown
