@@ -79,49 +79,49 @@ export const BECE_MOCK_SMS_TEMPLATES = [
     label: 'Mock Report & Link',
     category: 'Mock Results',
     description: 'Sends BECE Aggregate, Standing, Position & clickable 30-day online report card link',
-    body: 'Dear {parent_name}, {student_name} Basic 9 {mock_name}: Agg {aggregate} ({standing}), Score {total_score}, Pos {position}. Report: {report_link} - {school_name}',
+    body: 'Dear {parent_name}, {student_first_name} Basic 9 {mock_name}: Aggregate {aggregate} ({standing}), Position {position}. Report: {report_link} - {school_name}',
   },
   {
     id: 'mock_pta',
     label: 'PTA / Parent Meeting',
     category: 'General Notice',
     description: 'Invite Basic 9 parents to a PTA meeting or BECE readiness briefing',
-    body: "Dear {parent_name}, kindly attend our Basic 9 Parents Meeting on [Date] at [Time] regarding {student_name}'s BECE preparation. Your presence is essential. - {school_name}",
+    body: "Dear {parent_name}, kindly attend our Basic 9 Parents Meeting on [Date] at [Time] regarding {student_first_name}'s BECE preparation. Your presence is essential. - {school_name}",
   },
   {
     id: 'mock_remedial',
     label: 'Remedial / BECE Clinic',
     category: 'General Notice',
     description: 'Notify parents about extra classes, Saturday clinic, or vacation lessons',
-    body: 'Dear {parent_name}, {student_name} is scheduled for Basic 9 BECE Intensive Clinic on [Day/Date] from [Time] at school. Please ensure punctual attendance. - {school_name}',
+    body: 'Dear {parent_name}, {student_first_name} is scheduled for Basic 9 BECE Intensive Clinic on [Day/Date] from [Time] at school. Please ensure punctual attendance. - {school_name}',
   },
   {
     id: 'mock_core_focus',
     label: 'Core Subjects Support',
     category: 'Academic Follow-Up',
-    description: 'Share English, Maths & Science mock scores for targeted revision at home',
-    body: 'Dear {parent_name}, {student_name} scored Agg {aggregate} in Basic 9 {mock_name} (Eng:{english_score}%, Maths:{maths_score}%, Sci:{science_score}%). Kindly supervise daily home revision. - {school_name}',
+    description: 'Encourage daily home revision in Core subjects based on BECE Aggregate',
+    body: 'Dear {parent_name}, {student_first_name} had Aggregate {aggregate} in Basic 9 {mock_name}. Kindly supervise daily home revision in English, Maths and Science. - {school_name}',
   },
   {
     id: 'mock_schedule',
     label: 'Upcoming Mock Notice',
     category: 'General Notice',
     description: 'Remind parents of upcoming mock exam dates and reporting instructions',
-    body: 'Dear {parent_name}, kindly be informed that Basic 9 {mock_name} begins on [Date]. Please ensure {student_name} reports early with all writing materials. - {school_name}',
+    body: 'Dear {parent_name}, kindly be informed that Basic 9 {mock_name} begins on [Date]. Please ensure {student_first_name} reports early with all writing materials. - {school_name}',
   },
   {
     id: 'mock_fees',
     label: 'BECE / Mock Fee Notice',
     category: 'General Notice',
     description: 'Send a polite reminder for Basic 9 mock or BECE registration fees',
-    body: "Dear {parent_name}, kindly settle {student_name}'s Basic 9 BECE / Mock fee commitment on or before [Date]. Contact the Headmaster for enquiries. - {school_name}",
+    body: "Dear {parent_name}, kindly settle {student_first_name}'s Basic 9 BECE / Mock fee commitment on or before [Date]. Contact the Headmaster for enquiries. - {school_name}",
   },
   {
     id: 'mock_custom',
     label: 'Custom Message',
     category: 'Custom Broadcast',
     description: 'Write any custom message to all or selected Basic 9 parents',
-    body: 'Dear {parent_name}, kindly be informed regarding {student_name} (Basic 9):  - {school_name}',
+    body: 'Dear {parent_name}, kindly be informed regarding {student_first_name} (Basic 9):  - {school_name}',
   },
 ];
 
@@ -157,6 +157,19 @@ export function formatSmsName(name) {
   return cleaned
     .toLowerCase()
     .replace(/(^|[\s\-/.(]|'(?!s(?:\s|$)))([a-z])/g, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
+}
+
+/**
+ * Extracts a learner's given/first name from Ghanaian WAEC/GES roster format ("SURNAME FIRSTNAME [OTHER]")
+ * e.g. "AGBLEY ROLAND" -> "Roland", "AGLAGO EMEFA" -> "Emefa", "AHLIDZI STEPHANIE BELINDA" -> "Stephanie".
+ */
+export function formatLearnerFirstName(name) {
+  const cleaned = String(name || '').replace(/,/g, ' ').trim();
+  const formatted = formatSmsName(cleaned);
+  if (!formatted) return '';
+  const parts = formatted.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return parts[1];
+  return parts[0];
 }
 
 /**
@@ -261,6 +274,7 @@ export function interpolateSmsTemplate(template, context = {}) {
 
   const parentDisplay = formatSmsName(context.parentName) || 'Parent/Guardian';
   const studentDisplay = formatSmsName(context.studentName) || 'your ward';
+  const studentFirstDisplay = formatLearnerFirstName(context.studentName) || 'your ward';
   const cleanScore = (val) =>
     val !== undefined && val !== null && val !== '' ? String(val) : '-';
   // Keep SMS strictly GSM-7 safe (replace Unicode em/en dashes with ASCII '-')
@@ -271,6 +285,7 @@ export function interpolateSmsTemplate(template, context = {}) {
 
   const replacements = {
     '{parent_name}': parentDisplay,
+    '{student_first_name}': studentFirstDisplay,
     '{student_name}': studentDisplay,
     '{class}': context.className || 'Class',
     '{term}': context.term || 'Term 1',

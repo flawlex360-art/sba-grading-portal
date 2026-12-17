@@ -48,16 +48,13 @@ import {
 
 const MOCK_SMS_TOKEN_CHIPS = [
   '{parent_name}',
+  '{student_first_name}',
   '{student_name}',
   '{mock_name}',
   '{aggregate}',
   '{standing}',
-  '{total_score}',
   '{position}',
   '{report_link}',
-  '{english_score}',
-  '{maths_score}',
-  '{science_score}',
   '{attendance}',
   '{reopening_date}',
   '{school_name}',
