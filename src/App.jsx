@@ -169,6 +169,8 @@ export default function App() {
 
   const activeTermRef = useRef(activeTerm);
   activeTermRef.current = activeTerm;
+  const viewingTermRef = useRef(viewingTerm);
+  viewingTermRef.current = viewingTerm;
   const userProfileRef = useRef(userProfile);
   userProfileRef.current = userProfile;
   const activeClassEntryRef = useRef(activeClassEntry);
@@ -574,6 +576,71 @@ export default function App() {
     );
     return () => unsub();
   }, [institution?.id]);
+
+  // Real-time class document sync on read-only overview/archive/trends tabs so any updates
+  // by subject teachers, other devices, or the Headteacher automatically refresh the Termly Record Pack.
+  useEffect(() => {
+    const isLiveViewTab = activeTab === 'positions' || activeTab === 'open' || activeTab === 'trends';
+    if (!isLiveViewTab || !db || !activeSchoolDocId) return undefined;
+
+    const unsub = onSnapshot(
+      doc(db, 'schools', activeSchoolDocId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const fresh = snap.data();
+        if (fresh.terms && typeof fresh.terms === 'object') {
+          setTermData((prev) => {
+            const next = { ...prev };
+            ['Term 1', 'Term 2', 'Term 3'].forEach((tKey) => {
+              if (fresh.terms[tKey]) {
+                next[tKey] = {
+                  ...(prev?.[tKey] || {}),
+                  ...fresh.terms[tKey],
+                  grades: fresh.terms[tKey].grades || {},
+                  students: Array.isArray(fresh.terms[tKey].students) ? fresh.terms[tKey].students : [],
+                };
+              }
+            });
+            return next;
+          });
+          const curTermKey = viewingTermRef.current || activeTermRef.current || 'Term 1';
+          const freshTerm = fresh.terms[curTermKey];
+          if (freshTerm) {
+            const nextStudents = Array.isArray(freshTerm.students) ? freshTerm.students : [];
+            setStudents(nextStudents);
+            studentsRef.current = nextStudents;
+            setGrades(freshTerm.grades || {});
+            const nextVer = freshTerm.rosterVersion || 0;
+            setRosterVersion(nextVer);
+            rosterVersionRef.current = nextVer;
+          }
+        }
+        if (fresh.metadata && typeof fresh.metadata === 'object') {
+          setMetadata((prev) => {
+            if (!prev) return prev;
+            const merged = applyDefaultTermSettings(fresh.metadata, institution);
+            return {
+              ...prev,
+              ...merged,
+              teacherName:
+                !isPlaceholderTeacherName(fresh.metadata.teacherName)
+                  ? String(fresh.metadata.teacherName).trim()
+                  : prev.teacherName,
+              headTeacherName: resolveHeadTeacherName(institution, fresh.metadata),
+              schoolName: institution?.schoolName || fresh.metadata.schoolName || prev.schoolName,
+              district: institution?.district || fresh.metadata.district || prev.district,
+              schoolCrestUrl: institution?.schoolCrestUrl || fresh.metadata.schoolCrestUrl || prev.schoolCrestUrl || '',
+            };
+          });
+        }
+      },
+      (err) => {
+        console.warn('Class overview live listener skipped:', err?.message || err);
+      }
+    );
+
+    return () => unsub();
+  }, [activeTab, activeSchoolDocId, institution]);
 
   // Keep class metadata aligned live whenever School Admin updates Headteacher's Name or School Term Defaults
   useEffect(() => {

@@ -109,7 +109,7 @@ function resolveAdaptiveSection2Layout(rowCount) {
  */
 function computeSectionPagePlan({ rowCount, isKgMode }) {
   const maxContentY = 199.0; // leave 11mm for running footer + bottom margin
-  const sec1FirstBodyY = 7.0 + 21.5 + 10.5; // 39.0mm
+  const sec1FirstBodyY = 7.0 + 25.0 + 10.5; // 42.5mm (extra room for bold Academic Year banner)
   const sec1ContBodyY = 7.0 + 8.5 + 10.5; // 26.0mm
   const sec1RowH = isKgMode ? (rowCount <= 20 ? 7.0 : 9.4) : 8.0;
   const sec1MeanH = isKgMode ? 7.6 : 8.4;
@@ -787,14 +787,14 @@ function drawRunningFooters(pdf, model) {
 
 function drawSectionContinuationHeader(pdf, { marginX, usableW, title, rightMeta, startY = 7.0 }) {
   pdf.setFillColor(15, 62, 54);
-  pdf.rect(marginX, startY, usableW, 7.2, 'F');
+  pdf.rect(marginX, startY, usableW, 7.6, 'F');
   pdf.setTextColor(255, 255, 255);
   pdf.setFont('helvetica', 'bold');
-  drawFittedText(pdf, title, marginX + 2.5, startY + 4.9, usableW * 0.62, 8.8, 7.0, 'left');
-  pdf.setFont('helvetica', 'normal');
-  drawFittedText(pdf, rightMeta, marginX + usableW - 2.5, startY + 4.9, usableW * 0.36, 7.4, 6.2, 'right');
+  drawFittedText(pdf, title, marginX + 2.5, startY + 5.1, usableW * 0.56, 8.6, 6.8, 'left');
+  pdf.setFont('helvetica', 'bold');
+  drawFittedText(pdf, rightMeta, marginX + usableW - 2.5, startY + 5.1, usableW * 0.42, 8.2, 6.4, 'right');
   pdf.setTextColor(0, 0, 0);
-  return startY + 8.5;
+  return startY + 8.8;
 }
 
 /**
@@ -846,7 +846,7 @@ export async function generateTermlyArchivePdf({
   const h = archive.header;
   const ov = archive.overview;
   const plan = archive.pagePlan;
-  const contRightMeta = `${h.classLevel}  •  ${h.term} (${h.academicYear})  •  Roll: ${ov.registered}`;
+  const contRightMeta = `ACADEMIC YEAR: ${h.academicYear}  •  ${h.classLevel}  •  ${h.term}  •  Roll: ${ov.registered}`;
 
   // =========================================================================
   // SECTION 1: COMPREHENSIVE ACADEMIC SCORES & GRADES (SBA + EXAM + TOTAL)
@@ -934,8 +934,8 @@ export async function generateTermlyArchivePdf({
   };
 
   // Page 1 Official GES Masthead
-  const topY = 7.0;
-  const logoSize = 15.0;
+  const topY = 6.5;
+  const logoSize = 15.5;
   if (coaAsset) addContainedEmblem(pdf, coaAsset, marginX + 2.0, topY, logoSize, logoSize, 'ta_coa');
   if (crestAsset) addContainedEmblem(pdf, crestAsset, marginX + usableW - logoSize - 2.0, topY, logoSize, logoSize, 'ta_crest');
 
@@ -943,22 +943,30 @@ export async function generateTermlyArchivePdf({
   pdf.setTextColor(0, 0, 0);
   pdf.setFont('helvetica', 'bold');
   const gesLine = h.district ? `GHANA EDUCATION SERVICE  •  ${h.district}` : 'GHANA EDUCATION SERVICE';
-  drawFittedText(pdf, gesLine, centerX, topY + 3.8, hdrMaxW, 9.8, 7.8, 'center');
-  drawFittedText(pdf, h.schoolName, centerX, topY + 9.2, hdrMaxW, 13.8, 10.5, 'center');
+  drawFittedText(pdf, gesLine, centerX, topY + 3.6, hdrMaxW, 9.6, 7.6, 'center');
+  drawFittedText(pdf, h.schoolName, centerX, topY + 9.0, hdrMaxW, 13.8, 10.5, 'center');
   const docTitle = archive.isKgMode
     ? `${h.classLevel} — ${h.term} COMPREHENSIVE KINDERGARTEN DEVELOPMENTAL RECORD`
     : `${h.classLevel} — ${h.term} COMPREHENSIVE ACADEMIC RECORD (SBA 50% | EXAM 50% | TOTAL 100% | GRADE)`;
-  drawFittedText(pdf, docTitle, centerX, topY + 13.8, hdrMaxW, 9.5, 7.5, 'center');
+  drawFittedText(pdf, docTitle, centerX, topY + 13.5, hdrMaxW, 9.3, 7.3, 'center');
 
-  const metaStrip = archive.isKgMode
-    ? `Year: ${h.academicYear}  |  Roll: ${ov.registered} (${ov.boysCount}M / ${ov.girlsCount}F)  |  Assessed: ${ov.sat}  |  On-Track: ${ov.passRate}%  |  Days Open: ${h.timesOpen}  |  Vac: ${h.vacationDate}  |  Reopens: ${h.reopeningDate}`
-    : `Year: ${h.academicYear}  |  Roll: ${ov.registered} (${ov.boysCount}M / ${ov.girlsCount}F)  |  Sat: ${ov.sat}  |  Class Avg: ${ov.classAveragePct}%  |  ${archive.isJhsMode ? 'Pass (Agg 6-30)' : 'Pass (50%+)'}: ${ov.passRate}% (${ov.passCount}/${ov.sat})  |  Days Open: ${h.timesOpen}  |  Reopens: ${h.reopeningDate}`;
-  pdf.setFont('helvetica', 'normal');
-  pdf.setTextColor(40, 40, 40);
-  drawFittedText(pdf, metaStrip, centerX, topY + 18.4, usableW - 4, 7.6, 6.2, 'center');
+  // Prominent Bold ACADEMIC YEAR strip right on top of the archive
+  pdf.setFillColor(15, 62, 54);
+  pdf.roundedRect(centerX - 48.0, topY + 15.0, 96.0, 4.9, 1.0, 1.0, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont('helvetica', 'bold');
+  drawFittedText(pdf, `ACADEMIC YEAR: ${h.academicYear}  •  ${h.term}`, centerX, topY + 18.4, 92.0, 9.0, 7.2, 'center');
   pdf.setTextColor(0, 0, 0);
 
-  let y = drawSec1Header(topY + 21.5);
+  const metaStrip = archive.isKgMode
+    ? `Roll: ${ov.registered} (${ov.boysCount}M / ${ov.girlsCount}F)  |  Assessed: ${ov.sat}  |  On-Track: ${ov.passRate}%  |  Days Open: ${h.timesOpen}  |  Vac: ${h.vacationDate}  |  Reopens: ${h.reopeningDate}`
+    : `Roll: ${ov.registered} (${ov.boysCount}M / ${ov.girlsCount}F)  |  Sat: ${ov.sat}  |  Class Avg: ${ov.classAveragePct}%  |  ${archive.isJhsMode ? 'Pass (Agg 6-30)' : 'Pass (50%+)'}: ${ov.passRate}% (${ov.passCount}/${ov.sat})  |  Days Open: ${h.timesOpen}  |  Reopens: ${h.reopeningDate}`;
+  pdf.setFont('helvetica', 'normal');
+  pdf.setTextColor(40, 40, 40);
+  drawFittedText(pdf, metaStrip, centerX, topY + 23.2, usableW - 4, 7.5, 6.2, 'center');
+  pdf.setTextColor(0, 0, 0);
+
+  let y = drawSec1Header(topY + 25.5);
   const s1RowH = plan.sec1RowH;
 
   archive.rankedRows.forEach((row, idx) => {
@@ -1798,7 +1806,8 @@ export function buildTermlyArchivePrintHtml({
       <div class="ges">${h.district ? `GHANA EDUCATION SERVICE &bull; ${escapeHtml(h.district)}` : 'GHANA EDUCATION SERVICE'}</div>
       <div class="school">${escapeHtml(h.schoolName)}</div>
       <div class="title">${escapeHtml(h.classLevel)} — ${escapeHtml(h.term)} COMPREHENSIVE ACADEMIC RECORD</div>
-      <div class="meta">Year: ${escapeHtml(h.academicYear)} | Roll: ${ov.registered} (${ov.boysCount}M/${ov.girlsCount}F) | Sat: ${ov.sat} | Class Avg: ${ov.classAveragePct}% | Pass: ${ov.passRate}% | Days Open: ${h.timesOpen} | Reopens: ${escapeHtml(h.reopeningDate)}</div>
+      <div style="display:inline-block; background:#0f3e36; color:#fff; font-weight:900; font-size:9.2pt; padding:2px 12px; border-radius:4px; margin:3px 0; letter-spacing:0.04em;">ACADEMIC YEAR: ${escapeHtml(h.academicYear)} &bull; ${escapeHtml(h.term)}</div>
+      <div class="meta">Roll: ${ov.registered} (${ov.boysCount}M/${ov.girlsCount}F) | Sat: ${ov.sat} | Class Avg: ${ov.classAveragePct}% | Pass: ${ov.passRate}% | Days Open: ${h.timesOpen} | Reopens: ${escapeHtml(h.reopeningDate)}</div>
     </div>
     ${h.crestSrc ? `<img class="emblem" src="${escapeHtml(h.crestSrc)}" alt="School Crest" />` : '<div class="emblem"></div>'}
   </header>
@@ -1835,7 +1844,7 @@ export function buildTermlyArchivePrintHtml({
   <div class="page-break">
     <div class="sec-bar">
       <span>${escapeHtml(h.schoolName)} — SECTION 2: ATTENDANCE, CONDUCT, INTEREST, REMARKS &amp; STANDING</span>
-      <span>${escapeHtml(h.classLevel)} &bull; ${escapeHtml(h.term)} (${escapeHtml(h.academicYear)})</span>
+      <span>ACADEMIC YEAR: ${escapeHtml(h.academicYear)} &bull; ${escapeHtml(h.classLevel)} &bull; ${escapeHtml(h.term)}</span>
     </div>
     <table>
       <thead>
@@ -1858,7 +1867,7 @@ export function buildTermlyArchivePrintHtml({
   <div class="page-break">
     <div class="sec-bar">
       <span>${escapeHtml(h.schoolName)} — SECTION 3: TERM STATISTICAL SUMMARY, GRADE MATRIX &amp; SIGN-OFF</span>
-      <span>${escapeHtml(h.classLevel)} &bull; ${escapeHtml(h.term)} (${escapeHtml(h.academicYear)})</span>
+      <span>ACADEMIC YEAR: ${escapeHtml(h.academicYear)} &bull; ${escapeHtml(h.classLevel)} &bull; ${escapeHtml(h.term)}</span>
     </div>
     <div class="kpis">
       <div class="kpi"><div class="kpi-l">TOTAL ROLL</div><div class="kpi-v">${ov.registered}</div><div class="kpi-s">${ov.boysCount} Boys • ${ov.girlsCount} Girls</div></div>

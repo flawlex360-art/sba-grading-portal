@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, createTeacherUser, updateTeacherPassword, deleteTeacherAccount, resetTeacherPassword } from '../utils/firebase';
-import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBatch, query, where } from 'firebase/firestore';
+import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBatch, query, where, onSnapshot } from 'firebase/firestore';
 import { 
   UserPlus, Users, LogOut, Shield, CheckCircle, AlertCircle, Sparkles, 
   Sun, Moon, Pencil, Check, X, Trash2, Server, CloudUpload, RefreshCw, Eye, EyeOff, FastForward,
@@ -2974,6 +2974,49 @@ function AdminOverviewTab({ teachers, institution }) {
     if (teachers.length > 0) loadData();
     else setLoading(false);
   }, [teachers, institution?.activeTerm]);
+
+  // Real-time listener on the currently opened class so updates by teachers automatically
+  // refresh the Headteacher's Class Overview and Termly Record Pack PDF/Print.
+  useEffect(() => {
+    const classUid = selectedClass?.uid;
+    if (!classUid || !db) return undefined;
+
+    const unsub = onSnapshot(
+      doc(db, "schools", classUid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const freshData = snap.data();
+        const actTerm = institution?.activeTerm || freshData?.activeTerm || "Term 1";
+        const actTermData = freshData?.terms?.[actTerm] || { students: [], grades: {} };
+        setSelectedClass((prev) => {
+          if (!prev || prev.uid !== classUid) return prev;
+          return {
+            ...prev,
+            schoolData: freshData,
+            students: actTermData.students || [],
+            grades: actTermData.grades || {},
+          };
+        });
+        setClassData((prev) =>
+          prev.map((c) =>
+            c.uid === classUid
+              ? {
+                  ...c,
+                  schoolData: freshData,
+                  students: actTermData.students || [],
+                  grades: actTermData.grades || {},
+                }
+              : c
+          )
+        );
+      },
+      (err) => {
+        console.warn("Admin class overview live listener skipped:", err?.message || err);
+      }
+    );
+
+    return () => unsub();
+  }, [selectedClass?.uid, institution?.activeTerm]);
 
   if (loading) return <div className="p-8 text-center text-zinc-500">Loading class overviews...</div>;
 

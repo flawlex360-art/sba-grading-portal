@@ -608,6 +608,9 @@ export default function ConsolidatedView({
                 <h3 className="text-sm font-extrabold text-zinc-900 dark:text-white">
                   Physical Termly Record Pack
                 </h3>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-900 text-white tracking-wide">
+                  {termlyArchiveModel.header.academicYear} • {termlyArchiveModel.header.term}
+                </span>
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                   {termlyArchiveModel.estimatedPages} A4 Landscape {termlyArchiveModel.estimatedPages === 1 ? 'Sheet' : 'Sheets'}
                 </span>
@@ -615,8 +618,12 @@ export default function ConsolidatedView({
               <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 leading-snug">
                 Complete physical school copy for every term: <strong>{isKgMode ? 'Learning Areas, Milestones & Notes' : 'SBA + Exam + Total + Grade'}</strong>, <strong>Attendance, Conduct &amp; Remarks</strong>, <strong>{isKgMode ? 'Proficiency Matrix' : 'Grade 1–9 Stats Matrix'}</strong> &amp; official <strong>Sign-Off</strong>.
               </p>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                Full class ({termlyArchiveModel.overview.registered} learners) • Tip: Use <strong>Grades Broadsheet</strong> below for a quick 1–2 sheet summary.
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Auto-updates live
+                </span>
+                <span>• Full class ({termlyArchiveModel.overview.registered} learners) • Tip: Use <strong>Grades Broadsheet</strong> below for a quick 1–2 sheet summary.</span>
               </p>
             </div>
           </div>
@@ -989,8 +996,8 @@ export default function ConsolidatedView({
                   <h4 id="archive-confirm-title" className="text-sm font-extrabold text-zinc-900 dark:text-white">
                     Download Termly Record PDF
                   </h4>
-                  <p className="text-[11px] text-zinc-500">
-                    {termlyArchiveModel.header.classLevel} • {termlyArchiveModel.header.term} ({termlyArchiveModel.header.academicYear})
+                  <p className="text-[11px] font-bold text-zinc-700 dark:text-zinc-300">
+                    {termlyArchiveModel.header.classLevel} • {termlyArchiveModel.header.term} • <strong className="text-emerald-800 dark:text-emerald-300">{termlyArchiveModel.header.academicYear}</strong>
                   </p>
                 </div>
               </div>
