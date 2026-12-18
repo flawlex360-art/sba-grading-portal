@@ -3071,6 +3071,7 @@ function AdminOverviewTab({ teachers, institution }) {
               metadata={overviewMeta}
               institution={institution}
               viewingTerm={selectedTerm}
+              termData={selectedClass.schoolData?.terms || null}
             />
           ) : (
             <div className="text-center p-12 text-zinc-500 text-sm">

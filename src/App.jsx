@@ -1846,6 +1846,7 @@ if (userProfile?.isSeniorSuperUser) {
             metadata={effectiveMetadata}
             institution={institution}
             viewingTerm={viewingTerm}
+            termData={termData}
           />
         )}
         {activeTab === 'trends' && (

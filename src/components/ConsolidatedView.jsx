@@ -10,6 +10,8 @@ import {
   Sparkles,
   Loader2,
   FileText,
+  Archive,
+  X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import toast from 'react-hot-toast';
@@ -27,6 +29,11 @@ import {
   prepareClassBroadsheetModel,
   printClassBroadsheet,
 } from '../utils/classBroadsheetPdfGenerator';
+import {
+  prepareTermlyArchiveModel,
+  generateTermlyArchivePdf,
+  printTermlyArchive,
+} from '../utils/termlyArchivePdfGenerator';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import SchoolCrestImage from './SchoolCrestImage';
 
@@ -41,6 +48,7 @@ export default function ConsolidatedView({
   metadata = {},
   institution = null,
   viewingTerm = '',
+  termData = null,
 }) {
   const schoolLevel = resolveSchoolLevel(metadata?.classLevel, metadata?.level);
   const isKgMode = schoolLevel === SCHOOL_LEVELS.KG || computedResults.some((s) => s?.isKgResult);
@@ -63,8 +71,13 @@ export default function ConsolidatedView({
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [isSavingPdf, setIsSavingPdf] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [isSavingArchive, setIsSavingArchive] = useState(false);
+  const [isPrintingArchive, setIsPrintingArchive] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const pdfLockRef = useRef(false);
   const pdfCooldownRef = useRef(0);
+  const archiveLockRef = useRef(false);
+  const archiveCooldownRef = useRef(0);
 
   const isMaleGender = (g) => {
     const u = String(g || '').trim().toUpperCase();
@@ -86,6 +99,20 @@ export default function ConsolidatedView({
         viewingTerm,
       }),
     [computedResults, teacherSubjects, metadata, institution, viewingTerm]
+  );
+
+  // Full Comprehensive Termly Archive Model (2–4 A4 Landscape Sheets: always includes full class)
+  const termlyArchiveModel = useMemo(
+    () =>
+      prepareTermlyArchiveModel({
+        computedResults,
+        teacherSubjects,
+        metadata,
+        institution,
+        viewingTerm,
+        termData,
+      }),
+    [computedResults, teacherSubjects, metadata, institution, viewingTerm, termData]
   );
 
   // Filtered rows respecting quick filter pills while keeping official full-class rankings & class means
@@ -258,6 +285,53 @@ export default function ConsolidatedView({
       toast.error(err?.message || 'Could not open print dialog.');
     } finally {
       setIsPrinting(false);
+    }
+  };
+
+  const handleOpenArchiveConfirm = () => {
+    if (termlyArchiveModel.rankedRows.length === 0) {
+      toast.error('No learner records available to archive yet.');
+      return;
+    }
+    const now = Date.now();
+    if (now < archiveCooldownRef.current) {
+      toast('Termly Record PDF already downloaded. Wait a moment before saving again.');
+      return;
+    }
+    setArchiveConfirmOpen(true);
+  };
+
+  const handleConfirmSaveArchivePdf = async () => {
+    if (archiveLockRef.current || isSavingArchive) return;
+    archiveLockRef.current = true;
+    setIsSavingArchive(true);
+    try {
+      const res = await generateTermlyArchivePdf({
+        model: termlyArchiveModel,
+        download: true,
+      });
+      archiveCooldownRef.current = Date.now() + 2500;
+      setArchiveConfirmOpen(false);
+      toast.success(`Saved ${res.filename} (${res.pageCount} A4 Landscape sheets)!`);
+    } catch (err) {
+      console.error('Termly Archive PDF export failed:', err);
+      toast.error(err?.message || 'Could not save Termly Record PDF.');
+    } finally {
+      archiveLockRef.current = false;
+      setIsSavingArchive(false);
+    }
+  };
+
+  const handlePrintTermlyArchive = async () => {
+    if (isPrintingArchive || termlyArchiveModel.rankedRows.length === 0) return;
+    setIsPrintingArchive(true);
+    try {
+      await printTermlyArchive({ model: termlyArchiveModel });
+    } catch (err) {
+      console.error('Termly Archive print failed:', err);
+      toast.error(err?.message || 'Could not open print dialog.');
+    } finally {
+      setIsPrintingArchive(false);
     }
   };
 
@@ -518,6 +592,54 @@ export default function ConsolidatedView({
           </div>
           <div className="flex-1 w-full">
             <SubjectPerformanceChart computedResults={computedResults} teacherSubjects={teacherSubjects} />
+          </div>
+        </div>
+      </div>
+
+      {/* 2.5 Physical Termly Record Pack Banner (2–4 A4 Landscape Sheets) */}
+      <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/70 dark:from-emerald-950/30 dark:via-[#0c0c0f] dark:to-teal-950/20 p-4 shadow-sm no-print">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Archive className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-extrabold text-zinc-900 dark:text-white">
+                  Physical Termly Record Pack
+                </h3>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  {termlyArchiveModel.estimatedPages} A4 Landscape {termlyArchiveModel.estimatedPages === 1 ? 'Sheet' : 'Sheets'}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 leading-snug">
+                Complete physical school copy for every term: <strong>{isKgMode ? 'Learning Areas, Milestones & Notes' : 'SBA + Exam + Total + Grade'}</strong>, <strong>Attendance, Conduct &amp; Remarks</strong>, <strong>{isKgMode ? 'Proficiency Matrix' : 'Grade 1–9 Stats Matrix'}</strong> &amp; official <strong>Sign-Off</strong>.
+              </p>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                Full class ({termlyArchiveModel.overview.registered} learners) • Tip: Use <strong>Grades Broadsheet</strong> below for a quick 1–2 sheet summary.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenArchiveConfirm}
+              disabled={isSavingArchive || termlyArchiveModel.rankedRows.length === 0}
+              className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xl px-4 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors shadow-sm"
+            >
+              {isSavingArchive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              {isSavingArchive ? 'Generating PDF...' : 'Save Termly Record PDF'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintTermlyArchive}
+              disabled={isPrintingArchive || termlyArchiveModel.rankedRows.length === 0}
+              className="border border-emerald-700/30 dark:border-emerald-700 bg-white dark:bg-zinc-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50 text-emerald-900 dark:text-emerald-200 rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+            >
+              {isPrintingArchive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+              Print Termly Record
+            </button>
           </div>
         </div>
       </div>
@@ -848,6 +970,99 @@ export default function ConsolidatedView({
           </div>
         )}
       </div>
+
+      {/* Confirmation Modal for Saving Comprehensive Termly Record PDF */}
+      {archiveConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="archive-confirm-title"
+        >
+          <div className="bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                  <Archive className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 id="archive-confirm-title" className="text-sm font-extrabold text-zinc-900 dark:text-white">
+                    Download Termly Record PDF
+                  </h4>
+                  <p className="text-[11px] text-zinc-500">
+                    {termlyArchiveModel.header.classLevel} • {termlyArchiveModel.header.term} ({termlyArchiveModel.header.academicYear})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArchiveConfirmOpen(false)}
+                disabled={isSavingArchive}
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-2.5">
+                <div className="text-[10px] font-bold uppercase text-zinc-500">Learners</div>
+                <div className="text-base font-black text-zinc-900 dark:text-white mt-0.5">
+                  {termlyArchiveModel.overview.registered}
+                </div>
+              </div>
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-2.5">
+                <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Est. Sheets</div>
+                <div className="text-base font-black text-emerald-900 dark:text-emerald-200 mt-0.5">
+                  {termlyArchiveModel.estimatedPages} A4
+                </div>
+              </div>
+              <div className="rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-2.5">
+                <div className="text-[10px] font-bold uppercase text-zinc-500">Layout</div>
+                <div className="text-xs font-extrabold text-zinc-900 dark:text-white mt-1">
+                  Landscape
+                </div>
+              </div>
+            </div>
+
+            <ul className="space-y-1.5 text-xs text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3">
+              <li className="flex items-start gap-2">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                <span><strong>Scores &amp; Grades:</strong> SBA (50%), Exam (50%), Total (100%) &amp; Grade 1–9</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                <span><strong>Holistic Register:</strong> Attendance, Conduct, Interest, Remarks &amp; Standing</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                <span><strong>Summary &amp; Filing:</strong> Subject/Grade Stats, Top 5, Signatures &amp; Stamp Box</span>
+              </li>
+            </ul>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setArchiveConfirmOpen(false)}
+                disabled={isSavingArchive}
+                className="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSaveArchivePdf}
+                disabled={isSavingArchive}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
+              >
+                {isSavingArchive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                {isSavingArchive ? 'Saving PDF...' : 'Confirm & Download'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

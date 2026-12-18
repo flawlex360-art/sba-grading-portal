@@ -62,7 +62,7 @@ export function isJhsCoreSubject(subOrName = '') {
   );
 }
 
-function getShortSubjectLabel(sub = {}) {
+export function getShortSubjectLabel(sub = {}) {
   const keyUpper = String(sub.key || '').trim().toUpperCase();
   if (SUBJECT_SHORT_MAP[keyUpper]) return SUBJECT_SHORT_MAP[keyUpper];
   const nameUpper = String(sub.name || keyUpper).trim().toUpperCase();
