@@ -1233,12 +1233,19 @@ export function buildBeceMockParentSnapshot({
     String(institution?.schoolName || institution?.name || metadata?.schoolName || 'Our School').trim() ||
     'Our School';
 
+  const rawCoordName = String(metadata?.coordinatorName || metadata?.teacherName || '').trim();
+  const teacherName =
+    rawCoordName && rawCoordName.toLowerCase() !== 'new teacher' && rawCoordName.toLowerCase() !== 'teacher'
+      ? rawCoordName
+      : '';
+
   const subjectsArr = (analysis?.subjects || BECE_DEFAULT_SUBJECTS).map((sub) => {
     const s = candidateResult?.subjects?.[sub.key] || {};
     return {
       name: sub.name,
       short: sub.short,
       group: s.displayGroup || sub.group,
+      isCore: String(s.displayGroup || sub.group || '').toUpperCase() === 'CORE',
       isBestSix: Boolean(s.isBestSix),
       isEntered: Boolean(s.isEntered),
       isAbsent: Boolean(s.isAbsent),
@@ -1253,8 +1260,9 @@ export function buildBeceMockParentSnapshot({
 
   return {
     isParentReportSnapshot: true,
-    version: 1,
+    version: 2,
     assessmentMode: 'bece_mock',
+    entryMode: mock?.entryMode || BECE_ENTRY_MODES.SINGLE_100,
     token: cleanToken,
     createdAt: new Date(issuedMs).toISOString(),
     expiresAt: new Date(expiresAtMs).toISOString(),
@@ -1265,6 +1273,7 @@ export function buildBeceMockParentSnapshot({
     schoolName,
     district: String(metadata?.district || institution?.district || '').trim(),
     schoolCrestUrl: String(institution?.schoolCrestUrl || metadata?.schoolCrestUrl || '').trim(),
+    teacherName,
     headTeacherName: resolveHeadTeacherName(institution, metadata),
     className: metadata?.classLevel || 'Basic 9',
     academicYear: String(metadata?.academicYear || '').trim(),

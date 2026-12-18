@@ -12,6 +12,25 @@ import { computeJhsBeceAggregate } from './calculations.js';
 
 export { getDirectImageUrl };
 
+export const GES_GRADING_SCALE = [
+  { grade: '1', range: '90 – 100', remark: 'Highest', tier: 'emerald', summary: 'Outstanding mastery' },
+  { grade: '2', range: '80 – 89', remark: 'Higher', tier: 'emerald', summary: 'Very strong performance' },
+  { grade: '3', range: '70 – 79', remark: 'High', tier: 'sky', summary: 'Strong understanding' },
+  { grade: '4', range: '60 – 69', remark: 'High Average', tier: 'sky', summary: 'Good solid progress' },
+  { grade: '5', range: '55 – 59', remark: 'Average', tier: 'amber', summary: 'Satisfactory pass' },
+  { grade: '6', range: '50 – 54', remark: 'Low Average', tier: 'amber', summary: 'Pass — room to improve' },
+  { grade: '7', range: '40 – 49', remark: 'Low', tier: 'rose', summary: 'Needs extra study support' },
+  { grade: '8', range: '35 – 39', remark: 'Lower', tier: 'rose', summary: 'Needs close supervision' },
+  { grade: '9', range: '0 – 34', remark: 'Lowest', tier: 'rose', summary: 'Needs urgent academic help' },
+];
+
+export const BECE_AGGREGATE_BANDS = [
+  { range: '06 – 15', label: 'Distinction', tier: 'emerald', desc: 'Top Category A SHS ready' },
+  { range: '16 – 24', label: 'Credit', tier: 'sky', desc: 'Strong SHS placement track' },
+  { range: '25 – 30', label: 'Pass', tier: 'amber', desc: 'Meets GES BECE Pass benchmark' },
+  { range: '31 – 54', label: 'Needs Support', tier: 'rose', desc: 'Needs targeted extra coaching' },
+];
+
 export const PARENT_REPORT_TTL_DAYS = 30;
 export const PARENT_REPORT_TTL_MS = PARENT_REPORT_TTL_DAYS * 24 * 60 * 60 * 1000;
 export const PARENT_REPORT_DOC_PREFIX = 'pr_';
@@ -429,10 +448,41 @@ export function buildParentReportSnapshot({
 
   const isJhsMode = !isKgMode && resolveSchoolLevel(className, metadata?.level) === SCHOOL_LEVELS.JHS;
   const aggInfo = isJhsMode ? computeJhsBeceAggregate(learner?.subjects || {}) : null;
+  const coreNames = Array.isArray(aggInfo?.coreGrades) ? aggInfo.coreGrades.map((c) => c.name) : [];
+  const bestTwoNames = Array.isArray(aggInfo?.bestTwoElectives)
+    ? aggInfo.bestTwoElectives.map((e) => e.name)
+    : [];
+  const coreNameSet = new Set(coreNames.map((n) => n.toLowerCase()));
+  const bestSixNameSet = new Set([...coreNames, ...bestTwoNames].map((n) => n.toLowerCase()));
+  const coreSum =
+    aggInfo && aggInfo.isComplete
+      ? aggInfo.coreGrades.reduce((acc, item) => acc + (Number(item.grade) || 0), 0)
+      : null;
+  const bestTwoSum =
+    aggInfo && aggInfo.isComplete
+      ? aggInfo.bestTwoElectives.reduce((acc, item) => acc + (Number(item.grade) || 0), 0)
+      : null;
+
+  const enrichedSubjects = isJhsMode
+    ? subjects.map((subj) => {
+        const lower = String(subj.name || '').trim().toLowerCase();
+        return {
+          ...subj,
+          isCore: coreNameSet.has(lower),
+          isBestSix: bestSixNameSet.has(lower),
+        };
+      })
+    : subjects;
+
+  const rawTeacherName = String(metadata?.teacherName || '').trim();
+  const teacherName = isPlaceholderTeacherName(rawTeacherName) ? '' : rawTeacherName;
+  const district = String(metadata?.district || institution?.district || '').trim();
+  const termDate = String(metadata?.date || '').trim();
+  const maxPossibleTotal = isKgMode ? null : enrichedSubjects.length * 100;
 
   return {
     isParentReportSnapshot: true,
-    version: 1,
+    version: 2,
     assessmentMode: isKgMode ? 'kg' : 'sba',
     token: cleanToken,
     createdAt: new Date(issuedMs).toISOString(),
@@ -442,11 +492,14 @@ export function buildParentReportSnapshot({
     teacherUid: String(teacherUid || '').trim(),
     schoolId: String(institution?.id || metadata?.institutionId || '').trim(),
     schoolName,
+    district,
     schoolCrestUrl,
+    teacherName,
     headTeacherName,
     className,
     academicYear: String(metadata?.academicYear || '').trim(),
     term: resolvedTerm,
+    termDate,
     timesOpen: metadata?.timesOpen !== undefined && metadata?.timesOpen !== null && metadata?.timesOpen !== ''
       ? String(metadata.timesOpen)
       : '',
@@ -462,12 +515,16 @@ export function buildParentReportSnapshot({
       : '',
     socialHabits: isKgMode ? normalizeSocialHabitsSnapshot(learner?.socialHabits) : [],
     overallTotal: isKgMode ? null : totalNum,
+    maxPossibleTotal,
     average: isKgMode ? null : avgNum,
     overallRank: isKgMode
       ? '—'
       : String(learner?.overallRank || learner?.position || '-').trim() || '-',
     aggregate: aggInfo ? aggInfo.aggregate : null,
     aggregateFormatted: aggInfo ? aggInfo.formatted : '',
+    coreSum,
+    bestTwoSum,
+    bestSixSubjects: [...coreNames, ...bestTwoNames],
     attendance: learner?.attendance !== undefined && learner?.attendance !== null ? String(learner.attendance) : '',
     conduct: String(learner?.conduct || '').trim(),
     interest: String(learner?.interest || '').trim(),
@@ -475,7 +532,257 @@ export function buildParentReportSnapshot({
     parentAdvisoryNote: advisoryInfo.text,
     advisorySubtitle: advisoryInfo.diagnosticSubtitle,
     promotedTo: String(learner?.promotedTo || '').trim(),
-    subjects,
+    subjects: enrichedSubjects,
+  };
+}
+
+/**
+ * Derives parent-friendly plain-English insights, aggregate breakdowns, standings,
+ * and subject highlights from ANY parent report snapshot (both v1 already-sent links
+ * and v2 enriched links) without requiring extra Firestore reads.
+ *
+ * @param {object|null|undefined} report
+ * @returns {object}
+ */
+export function deriveParentReportInsights(report) {
+  const safe = report && typeof report === 'object' ? report : {};
+  const rawSubjects = Array.isArray(safe.subjects) ? safe.subjects : [];
+  const isBeceMockReport = safe.assessmentMode === 'bece_mock';
+  const resolvedLevel = resolveSchoolLevel(safe.className);
+  const isKgReport =
+    !isBeceMockReport &&
+    (safe.assessmentMode === 'kg' ||
+      resolvedLevel === SCHOOL_LEVELS.KG ||
+      rawSubjects.some((s) => s.mode === 'kg'));
+  const isJhsReport = !isKgReport && (isBeceMockReport || resolvedLevel === SCHOOL_LEVELS.JHS);
+
+  const maxPossibleTotal =
+    !isKgReport && Number(safe.maxPossibleTotal) > 0
+      ? Number(safe.maxPossibleTotal)
+      : !isKgReport && rawSubjects.length > 0
+      ? rawSubjects.length * 100
+      : null;
+
+  // Backfill JHS aggregate breakdown on v1 snapshots using client-side computeJhsBeceAggregate
+  let effectiveAggregate =
+    safe.aggregate !== null && safe.aggregate !== undefined && safe.aggregate !== ''
+      ? Number(safe.aggregate)
+      : null;
+  if (effectiveAggregate !== null && !Number.isFinite(effectiveAggregate)) {
+    effectiveAggregate = null;
+  }
+  let effectiveAggregateFormatted = String(safe.aggregateFormatted || '').trim();
+  if (effectiveAggregateFormatted === '—' || effectiveAggregateFormatted === '-') {
+    effectiveAggregateFormatted = '';
+  }
+  let coreSum =
+    safe.coreSum !== null && safe.coreSum !== undefined && Number.isFinite(Number(safe.coreSum))
+      ? Number(safe.coreSum)
+      : null;
+  let bestTwoSum =
+    safe.bestTwoSum !== null && safe.bestTwoSum !== undefined && Number.isFinite(Number(safe.bestTwoSum))
+      ? Number(safe.bestTwoSum)
+      : null;
+
+  const coreSet = new Set();
+  const bestSixSet = new Set();
+
+  if (isBeceMockReport) {
+    for (const s of rawSubjects) {
+      const lower = String(s.name || '').trim().toLowerCase();
+      if (s.isCore || String(s.group || '').toUpperCase() === 'CORE') {
+        coreSet.add(lower);
+      }
+      if (s.isBestSix) {
+        bestSixSet.add(lower);
+      }
+    }
+  } else if (isJhsReport && rawSubjects.length > 0) {
+    const hasSavedFlags = rawSubjects.some((s) => s.isCore || s.isBestSix);
+    if (hasSavedFlags) {
+      for (const s of rawSubjects) {
+        const lower = String(s.name || '').trim().toLowerCase();
+        if (s.isCore) coreSet.add(lower);
+        if (s.isBestSix) bestSixSet.add(lower);
+      }
+    }
+    if (!hasSavedFlags || coreSum === null || bestTwoSum === null || effectiveAggregate === null) {
+      const subjMap = {};
+      for (const s of rawSubjects) {
+        if (!s?.name) continue;
+        subjMap[s.name] = {
+          total: s.total ?? 0,
+          scaledSba: s.scaledSba ?? 0,
+          scaledExam: s.scaledExam ?? 0,
+          grade: s.grade,
+        };
+      }
+      const computed = computeJhsBeceAggregate(subjMap, rawSubjects.map((s) => s.name));
+      if (computed?.isComplete) {
+        if (effectiveAggregate === null) effectiveAggregate = computed.aggregate;
+        if (!effectiveAggregateFormatted) effectiveAggregateFormatted = computed.formatted;
+        if (coreSum === null) {
+          coreSum = computed.coreGrades.reduce((sum, item) => sum + (Number(item.grade) || 0), 0);
+        }
+        if (bestTwoSum === null) {
+          bestTwoSum = computed.bestTwoElectives.reduce((sum, item) => sum + (Number(item.grade) || 0), 0);
+        }
+        if (!hasSavedFlags) {
+          computed.coreGrades.forEach((c) => {
+            const lower = String(c.name || '').trim().toLowerCase();
+            coreSet.add(lower);
+            bestSixSet.add(lower);
+          });
+          computed.bestTwoElectives.forEach((e) => {
+            bestSixSet.add(String(e.name || '').trim().toLowerCase());
+          });
+        }
+      }
+    }
+  }
+
+  if (effectiveAggregate !== null && !effectiveAggregateFormatted) {
+    effectiveAggregateFormatted = String(effectiveAggregate).padStart(2, '0');
+  }
+
+  const enrichedSubjects = rawSubjects.map((subj) => {
+    const lower = String(subj?.name || '').trim().toLowerCase();
+    const isCore = Boolean(subj?.isCore) || coreSet.has(lower);
+    const isBestSix = Boolean(subj?.isBestSix) || bestSixSet.has(lower);
+    const isBestTwoElective = isBestSix && !isCore;
+    const totalNum =
+      subj?.total !== null && subj?.total !== undefined && subj?.total !== '' && !Number.isNaN(Number(subj.total))
+        ? Number(subj.total)
+        : null;
+    const parsedGrade = Number.parseInt(String(subj?.grade ?? '').trim(), 10);
+    const numericGrade = Number.isInteger(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 9 ? parsedGrade : null;
+    const scaleRow = numericGrade ? GES_GRADING_SCALE.find((r) => Number(r.grade) === numericGrade) : null;
+    const gradeRemark = String(subj?.remark || '').trim() || scaleRow?.remark || '';
+    const isAbsent = Boolean(subj?.isAbsent) || String(subj?.grade || '').toUpperCase() === 'ABS';
+    const isPending = isBeceMockReport
+      ? subj?.isEntered === false && !isAbsent
+      : !isKgReport && totalNum === null && subj?.scaledSba === null && subj?.scaledExam === null;
+
+    return {
+      ...subj,
+      isCore,
+      isBestSix,
+      isBestTwoElective,
+      totalNum,
+      numericGrade,
+      gradeRemark,
+      isAbsent,
+      isPending,
+      percentWidth: totalNum !== null ? Math.max(0, Math.min(100, totalNum)) : 0,
+    };
+  });
+
+  // Compute parent-friendly overall standing
+  let standing = null;
+  if (!isKgReport) {
+    if (isJhsReport && effectiveAggregate !== null) {
+      if (effectiveAggregate <= 15) {
+        standing = {
+          label: safe.gesStanding || 'Distinction',
+          tier: 'emerald',
+          hint: 'Excellent BECE track (Aggregate 6–15)',
+        };
+      } else if (effectiveAggregate <= 24) {
+        standing = {
+          label: safe.gesStanding || 'Credit',
+          tier: 'sky',
+          hint: 'Strong BECE pass track (Aggregate 16–24)',
+        };
+      } else if (effectiveAggregate <= 30) {
+        standing = {
+          label: safe.gesStanding || 'Pass',
+          tier: 'amber',
+          hint: 'Within BECE Pass range (Aggregate 25–30)',
+        };
+      } else {
+        standing = {
+          label: safe.gesStanding || 'Needs Extra Support',
+          tier: 'rose',
+          hint: 'Above BECE Pass mark (30) — extra home study recommended',
+        };
+      }
+    } else if (safe.average !== null && safe.average !== undefined && !Number.isNaN(Number(safe.average))) {
+      const avg = Number(safe.average);
+      if (avg >= 80) {
+        standing = { label: 'Excellent', tier: 'emerald', hint: 'Outstanding overall class performance' };
+      } else if (avg >= 70) {
+        standing = { label: 'Very Good', tier: 'emerald', hint: 'Strong performance across subjects' };
+      } else if (avg >= 60) {
+        standing = { label: 'Good', tier: 'sky', hint: 'Solid progress — keep encouraging' };
+      } else if (avg >= 50) {
+        standing = { label: 'Average', tier: 'amber', hint: 'Satisfactory — can reach higher with steady revision' };
+      } else {
+        standing = { label: 'Needs Extra Support', tier: 'rose', hint: 'Needs closer homework supervision and support' };
+      }
+    }
+  }
+
+  // Strongest & Focus subjects for quick parent understanding
+  const scoredSubjects = !isKgReport
+    ? enrichedSubjects.filter((s) => !s.isAbsent && !s.isPending && s.totalNum !== null)
+    : [];
+  let strongestSubject = null;
+  let focusSubject = null;
+  let passingSubjectsCount = 0;
+
+  if (scoredSubjects.length > 0) {
+    const sortedDesc = [...scoredSubjects].sort((a, b) => b.totalNum - a.totalNum);
+    strongestSubject = sortedDesc[0];
+    const lowest = sortedDesc[sortedDesc.length - 1];
+    if (
+      scoredSubjects.length > 1 &&
+      lowest.name !== strongestSubject.name &&
+      (lowest.totalNum < 60 || (lowest.numericGrade !== null && lowest.numericGrade >= 6))
+    ) {
+      focusSubject = lowest;
+    }
+    passingSubjectsCount = scoredSubjects.filter((s) =>
+      s.numericGrade !== null ? s.numericGrade <= 6 : s.totalNum >= 50
+    ).length;
+  }
+
+  // Attendance breakdown
+  const displayAttendance = formatReportAttendanceValue(safe.attendance);
+  const timesOpenNum = Number(safe.timesOpen);
+  const attNum = Number(displayAttendance);
+  const hasAttendance = Boolean(displayAttendance);
+  const attendancePercent =
+    hasAttendance && Number.isFinite(attNum) && Number.isFinite(timesOpenNum) && timesOpenNum > 0
+      ? Math.min(100, Math.round((attNum / timesOpenNum) * 100))
+      : null;
+  const attendanceLabel = hasAttendance
+    ? Number.isFinite(timesOpenNum) && timesOpenNum > 0
+      ? `${displayAttendance} out of ${timesOpenNum} days`
+      : `${displayAttendance} days`
+    : 'Not recorded yet';
+
+  return {
+    isBeceMockReport,
+    isKgReport,
+    isJhsReport,
+    maxPossibleTotal,
+    effectiveAggregate,
+    effectiveAggregateFormatted,
+    coreSum,
+    bestTwoSum,
+    hasSplitMockPapers:
+      isBeceMockReport && enrichedSubjects.some((s) => s.paper1 !== null && s.paper1 !== undefined),
+    standing,
+    enrichedSubjects,
+    scoredSubjectsCount: scoredSubjects.length,
+    passingSubjectsCount,
+    strongestSubject,
+    focusSubject,
+    hasAttendance,
+    displayAttendance,
+    timesOpen: Number.isFinite(timesOpenNum) && timesOpenNum > 0 ? timesOpenNum : null,
+    attendancePercent,
+    attendanceLabel,
   };
 }
 

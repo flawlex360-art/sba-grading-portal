@@ -1291,6 +1291,7 @@ export async function generateReportCardsPdf({
   institution = null,
   pageMode = REPORT_PRINT_MODES.BOTH,
   promotionMap = {},
+  rollCountOverride = null,
   download = true,
   filename = '',
 } = {}) {
@@ -1329,9 +1330,12 @@ export async function generateReportCardsPdf({
       ? teacherSubjects.map((sub) => ({ name: sub.name, key: sub.key || sub.name }))
       : KG_LEARNING_AREAS;
 
-  const rollCount = Array.isArray(calculatedScores) && calculatedScores.length > 0
-    ? calculatedScores.length
-    : targetStudents.length;
+  const rollCount =
+    Number(rollCountOverride) > 0
+      ? Number(rollCountOverride)
+      : Array.isArray(calculatedScores) && calculatedScores.length > 0
+        ? calculatedScores.length
+        : targetStudents.length;
 
   // Dynamic import keeps initial bundle fast
   const { jsPDF } = await import('jspdf');
