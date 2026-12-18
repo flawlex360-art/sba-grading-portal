@@ -45,6 +45,8 @@ import {
 import {
   normalizeTermKey,
   termKeyToMetadataWord,
+  isTermSelectable,
+  getOrderedTermOptions,
 } from '../utils/rolloverHelpers';
 import {
   buildTeacherSubjectInfo,
@@ -3029,20 +3031,29 @@ function AdminOverviewTab({ teachers, institution }) {
             Performance Trends
           </button>
 
-          {viewMode === 'positions' && availableTerms.length > 0 && (
+          {viewMode === 'positions' && availableTerms.length > 0 && (() => {
+            const activeClassTerm = institution?.activeTerm || selectedClass.schoolData?.activeTerm || 'Term 1';
+            const termOpts = getOrderedTermOptions(availableTerms, activeClassTerm);
+            return (
             <div className="ml-auto flex items-center gap-2">
               <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-bold">Academic Term:</span>
               <select
                 value={selectedTerm}
-                onChange={(e) => setSelectedTerm(e.target.value)}
+                onChange={(e) => {
+                  if (!isTermSelectable(e.target.value, activeClassTerm)) return;
+                  setSelectedTerm(e.target.value);
+                }}
                 className="appearance-none bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-lg px-3 py-1.5 outline-none focus:ring-2 focus:ring-emerald-500/20"
               >
-                {availableTerms.map(t => (
-                  <option key={t} value={t}>{t} — {selectedClass.schoolData?.metadata?.academicYear || ''}</option>
+                {termOpts.map((opt) => (
+                  <option key={opt.key} value={opt.key} disabled={opt.disabled}>
+                    {opt.label} — {selectedClass.schoolData?.metadata?.academicYear || ''}
+                  </option>
                 ))}
               </select>
             </div>
-          )}
+            );
+          })()}
         </div>
 
         {viewMode === 'trends' ? (
@@ -3175,8 +3186,10 @@ function AdminClassTermSelector({
   classData,
   selectedTerm,
   onSelectTerm,
+  activeTerm = 'Term 1',
 }) {
-  const termOptions = Object.keys(classData?.terms || {}).sort();
+  const effectiveActiveTerm = activeTerm || classData?.activeTerm || 'Term 1';
+  const termOptions = getOrderedTermOptions(classData?.terms, effectiveActiveTerm);
 
   return (
     <div className="glass-card p-6 border border-zinc-200 dark:border-zinc-800/80 rounded-xl flex flex-col sm:flex-row sm:items-end gap-4 max-w-xl">
@@ -3203,11 +3216,16 @@ function AdminClassTermSelector({
           </label>
           <select
             value={selectedTerm}
-            onChange={(e) => onSelectTerm(e.target.value)}
+            onChange={(e) => {
+              if (!isTermSelectable(e.target.value, effectiveActiveTerm)) return;
+              onSelectTerm(e.target.value);
+            }}
             className="w-full bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-ink"
           >
-            {termOptions.map(term => (
-              <option key={term} value={term}>{term}</option>
+            {termOptions.map((opt) => (
+              <option key={opt.key} value={opt.key} disabled={opt.disabled}>
+                {opt.label}
+              </option>
             ))}
           </select>
         </div>
@@ -3290,6 +3308,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
         classData={classData}
         selectedTerm={selectedTerm}
         onSelectTerm={setSelectedTerm}
+        activeTerm={institution?.activeTerm || classData?.activeTerm || 'Term 1'}
       />
 
       {loading && <div className="p-8 text-center text-zinc-500">Loading records...</div>}
@@ -3484,6 +3503,7 @@ function AdminParentsSmsTab({ teachers, institution, adminUser, onSmsPackageUpda
         classData={classData}
         selectedTerm={selectedTerm}
         onSelectTerm={setSelectedTerm}
+        activeTerm={institution?.activeTerm || classData?.activeTerm || 'Term 1'}
       />
 
       {!selectedTeacherId && (

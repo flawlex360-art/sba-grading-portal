@@ -37,6 +37,10 @@ import {
   partitionExpiredReportLinks,
 } from './utils/parentReportHelpers';
 import {
+  isTermSelectable,
+  getOrderedTermOptions,
+} from './utils/rolloverHelpers';
+import {
   DEFAULT_JHS_SUBJECT_MAP,
   DEFAULT_PRIMARY_SUBJECT_MAP,
   buildAccessibleClasses,
@@ -735,9 +739,13 @@ export default function App() {
         }
 
         const storedViewTerm = sessionStorage.getItem('targetViewingTerm');
-        const viewTerm = (!isSubTeacherForThisClass && storedViewTerm && loadedTerms[storedViewTerm])
-          ? storedViewTerm
-          : loadedActiveTerm;
+        const viewTerm =
+          !isSubTeacherForThisClass &&
+          storedViewTerm &&
+          loadedTerms[storedViewTerm] &&
+          isTermSelectable(storedViewTerm, loadedActiveTerm)
+            ? storedViewTerm
+            : loadedActiveTerm;
 
         setTermData(loadedTerms);
         setActiveTerm(loadedActiveTerm);
@@ -928,8 +936,12 @@ export default function App() {
     }
   }, [viewingTerm, termData]);
 
-  // Enforce allowed tabs and lock to current term when in Subject Teacher Mode
+  // Enforce allowed tabs, lock Subject Teachers to current term, and block switching to future inactive terms
   useEffect(() => {
+    if (!isTermSelectable(viewingTerm, activeTerm)) {
+      setViewingTerm(activeTerm);
+      return;
+    }
     if (isSubjectTeacherMode) {
       if (viewingTerm !== activeTerm) {
         setViewingTerm(activeTerm);
@@ -1668,10 +1680,15 @@ if (userProfile?.isSeniorSuperUser) {
               <select 
                 value={viewingTerm}
                 onChange={(e) => {
+                  const chosenTerm = e.target.value;
+                  if (!isTermSelectable(chosenTerm, activeTerm)) {
+                    toast.error(`${chosenTerm} is not active yet.`);
+                    return;
+                  }
                   if (activeClassEntry?.classUid) {
                     sessionStorage.setItem('targetViewingClassUid', activeClassEntry.classUid);
                   }
-                  sessionStorage.setItem('targetViewingTerm', e.target.value);
+                  sessionStorage.setItem('targetViewingTerm', chosenTerm);
                   window.location.reload();
                 }}
                 className={`appearance-none outline-none text-[10px] sm:text-xs font-black tracking-normal sm:tracking-wider pl-2 pr-5 sm:pl-4 sm:pr-10 py-1.5 sm:py-2 rounded-lg sm:rounded-xl transition-all cursor-pointer shadow-sm ${
@@ -1679,9 +1696,17 @@ if (userProfile?.isSeniorSuperUser) {
                     ? 'bg-gradient-to-br from-amber-100 to-amber-50 dark:from-amber-900/40 dark:to-amber-950/40 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/50 hover:shadow-amber-500/10' 
                     : 'bg-gradient-to-br from-white to-zinc-50 dark:from-zinc-900 dark:to-zinc-950 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 hover:shadow-lg focus:ring-2 focus:ring-emerald-500/20'
                 }`}
+                title="Switch between completed terms and the active term"
               >
-                {Object.keys(termData).sort().map(term => (
-                  <option key={term} value={term} className="font-semibold">{term}</option>
+                {getOrderedTermOptions(termData, activeTerm).map((opt) => (
+                  <option
+                    key={opt.key}
+                    value={opt.key}
+                    disabled={opt.disabled}
+                    className={opt.disabled ? 'text-zinc-400 font-normal' : 'font-semibold'}
+                  >
+                    {opt.label}
+                  </option>
                 ))}
               </select>
               <div className={`absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-300 group-hover:translate-y-[-40%] ${

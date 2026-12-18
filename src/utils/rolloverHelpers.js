@@ -10,6 +10,12 @@ export const TERM_KEY_TO_WORD = {
   'Term 3': 'THREE',
 };
 
+export const TERM_ORDER_MAP = {
+  'Term 1': 1,
+  'Term 2': 2,
+  'Term 3': 3,
+};
+
 /**
  * Normalizes any term representation ('Term 1', 'ONE', '1st Term', 'Term 2', 'TWO', etc.)
  * into canonical `'Term 1' | 'Term 2' | 'Term 3'`.
@@ -19,6 +25,69 @@ export function normalizeTermKey(rawTerm = '') {
   if (clean === 'TERM 2' || clean === 'TWO' || clean === '2ND TERM' || clean === '2') return 'Term 2';
   if (clean === 'TERM 3' || clean === 'THREE' || clean === '3RD TERM' || clean === '3') return 'Term 3';
   return 'Term 1';
+}
+
+/**
+ * Returns numeric sequence order (1, 2, or 3) for a term key.
+ */
+export function getTermOrder(rawTerm = 'Term 1') {
+  return TERM_ORDER_MAP[normalizeTermKey(rawTerm)] || 1;
+}
+
+/**
+ * Returns true when `candidateTerm` is either the current `activeTerm` or a previously
+ * completed term (i.e. not a future term that has not become active yet).
+ *
+ * Examples:
+ *  - activeTerm = 'Term 1' -> Term 1 (true), Term 2 (false), Term 3 (false)
+ *  - activeTerm = 'Term 2' -> Term 1 (true), Term 2 (true), Term 3 (false)
+ *  - activeTerm = 'Term 3' -> Term 1 (true), Term 2 (true), Term 3 (true)
+ */
+export function isTermSelectable(candidateTerm, activeTerm = 'Term 1') {
+  return getTermOrder(candidateTerm) <= getTermOrder(activeTerm);
+}
+
+/**
+ * Builds canonical ordered term options (`Term 1`, `Term 2`, `Term 3`) with `disabled` flags
+ * for any future term that is not active yet, while keeping every term visible in selectors.
+ */
+export function getOrderedTermOptions(termsSource = null, activeTerm = 'Term 1') {
+  const normalizedActive = normalizeTermKey(activeTerm);
+  const activeOrder = getTermOrder(normalizedActive);
+
+  const extraKeys = Array.isArray(termsSource)
+    ? termsSource
+    : termsSource && typeof termsSource === 'object'
+      ? Object.keys(termsSource)
+      : [];
+
+  const canonicalSet = new Set(TERM_KEYS);
+  extraKeys.forEach((k) => {
+    const clean = String(k || '').trim();
+    if (clean) canonicalSet.add(clean);
+  });
+
+  const sortedKeys = [...canonicalSet].sort((a, b) => {
+    const oa = TERM_ORDER_MAP[a] ?? 99;
+    const ob = TERM_ORDER_MAP[b] ?? 99;
+    if (oa !== ob) return oa - ob;
+    return a.localeCompare(b);
+  });
+
+  return sortedKeys.map((key) => {
+    const order = TERM_ORDER_MAP[key] ?? 99;
+    const isFuture = order > activeOrder;
+    const isActive = key === normalizedActive;
+    const isCompleted = order < activeOrder;
+    return {
+      key,
+      isActive,
+      isCompleted,
+      isFuture,
+      disabled: isFuture,
+      label: isFuture ? `${key} (Not Active)` : key,
+    };
+  });
 }
 
 /**

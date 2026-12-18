@@ -47,6 +47,7 @@ import {
 } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { db } from '../utils/firebase';
+import { isTermSelectable, getOrderedTermOptions } from '../utils/rolloverHelpers';
 import {
   BECE_ALL_SUBJECTS,
   BECE_DEFAULT_SUBJECTS,
@@ -3087,12 +3088,18 @@ export default function Basic9MockPortal({
                 <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300">Source WebSBA Term:</span>
                 <select
                   value={importTerm}
-                  onChange={(e) => setImportTerm(e.target.value)}
+                  onChange={(e) => {
+                    const activeSchoolTerm = institution?.activeTerm || 'Term 1';
+                    if (!isTermSelectable(e.target.value, activeSchoolTerm)) return;
+                    setImportTerm(e.target.value);
+                  }}
                   className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#09090b] text-xs font-bold"
                 >
-                  <option value="Term 1">Term 1</option>
-                  <option value="Term 2">Term 2</option>
-                  <option value="Term 3">Term 3</option>
+                  {getOrderedTermOptions(null, institution?.activeTerm || 'Term 1').map((opt) => (
+                    <option key={opt.key} value={opt.key} disabled={opt.disabled}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
