@@ -17,7 +17,7 @@ import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import ParentsSmsTab from './ParentsSmsTab';
 import AdminBasic9MocksTab from './AdminBasic9MocksTab';
 import SchoolCrestImage from './SchoolCrestImage';
-import { BECE_MOCK_ROLE, isBeceMockProfile } from '../utils/beceMockEngine';
+import { BECE_MOCK_ROLE, isBeceMockEnabledForInstitution, isBeceMockProfile } from '../utils/beceMockEngine';
 import { exportYearlyData } from '../utils/excelExport';
 import { computeClassResults } from '../utils/calculations';
 import {
@@ -350,18 +350,29 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
         </header>
 
         {/* Admin Tabs */}
-        <nav className="bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print shadow-sm z-10">
-          {[
+        {(() => {
+          const canUseBeceMocks = isBeceMockEnabledForInstitution(institution);
+          const effectiveAdminTab = !canUseBeceMocks && adminTab === 'bece_mocks' ? 'accounts' : adminTab;
+          const navTabs = [
             { id: 'accounts', name: 'Class Management', icon: Users },
             { id: 'subjects', name: 'Subject Management', icon: BookOpen },
             { id: 'overview', name: 'Classes Overview', icon: LayoutDashboard },
             { id: 'reports', name: 'Report Cards', icon: FileSpreadsheet },
-            { id: 'bece_mocks', name: 'Basic 9 Mocks', icon: GraduationCap },
+            ...(canUseBeceMocks ? [{ id: 'bece_mocks', name: 'Basic 9 Mocks', icon: GraduationCap }] : []),
             { id: 'archives', name: 'Data Archives', icon: Archive },
-            { id: 'parents', name: 'Parents & SMS', icon: MessageSquare }
-          ].map(tab => {
+            { id: 'parents', name: 'Parents & SMS', icon: MessageSquare },
+          ];
+          const sbaTeachers = teachers.filter((t) => !isBeceMockProfile(t));
+          const sbaFormMasters = sbaTeachers.filter(
+            (t) => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
+          );
+          const mockAccount = teachers.find((t) => isBeceMockProfile(t)) || null;
+          return (
+            <>
+        <nav className="bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print shadow-sm z-10">
+          {navTabs.map(tab => {
             const Icon = tab.icon;
-            const isActive = adminTab === tab.id;
+            const isActive = effectiveAdminTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -381,15 +392,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
   
         {/* Main Container */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-6 transition-all duration-300">
-          {(() => {
-            const sbaTeachers = teachers.filter((t) => !isBeceMockProfile(t));
-            const sbaFormMasters = sbaTeachers.filter(
-              (t) => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
-            );
-            const mockAccount = teachers.find((t) => isBeceMockProfile(t)) || null;
-            return (
-              <>
-          {adminTab === 'accounts' && (
+          {effectiveAdminTab === 'accounts' && (
             <AdminAccountsTab
               teachers={sbaTeachers}
               fetchTeachersList={fetchTeachersList}
@@ -402,7 +405,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               }}
             />
           )}
-          {adminTab === 'subjects' && (
+          {effectiveAdminTab === 'subjects' && (
             <AdminSubjectManagementTab
               teachers={sbaTeachers}
               fetchTeachersList={fetchTeachersList}
@@ -413,13 +416,13 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               clearInitialTeacherId={() => setEditingSubjectTeacherId('')}
             />
           )}
-          {adminTab === 'overview' && (
+          {effectiveAdminTab === 'overview' && (
             <AdminOverviewTab
               teachers={sbaFormMasters}
               institution={institution}
             />
           )}
-          {adminTab === 'reports' && (
+          {effectiveAdminTab === 'reports' && (
             <AdminReportsTab 
               teachers={sbaFormMasters} 
               setPrintAll={setPrintAll} 
@@ -429,7 +432,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               adminUser={adminUser}
             />
           )}
-          {adminTab === 'bece_mocks' && (
+          {effectiveAdminTab === 'bece_mocks' && canUseBeceMocks && (
             <AdminBasic9MocksTab
               mockAccount={mockAccount}
               teachers={sbaTeachers}
@@ -439,8 +442,8 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               onInstitutionUpdate={onInstitutionUpdate}
             />
           )}
-          {adminTab === 'archives' && <AdminArchivesTab institution={institution} />}
-          {adminTab === 'parents' && (
+          {effectiveAdminTab === 'archives' && <AdminArchivesTab institution={institution} />}
+          {effectiveAdminTab === 'parents' && (
             <AdminParentsSmsTab
               teachers={sbaFormMasters}
               institution={institution}
@@ -449,11 +452,10 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               onPackageSaved={handlePackageSaved}
             />
           )}
-              </>
-            );
-          })()}
-          
         </main>
+            </>
+          );
+        })()}
       </div>
 
       {/* Root-Level Print Layout (bypasses all outer margin/padding spacing) */}

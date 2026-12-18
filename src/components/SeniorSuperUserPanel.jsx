@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, addDoc, query, where } from 'firebase/firestore';
 import { db, createTeacherUser, deleteTeacherAccount } from '../utils/firebase';
-import { Building2, Plus, LogOut, CheckCircle, AlertCircle, Edit, Trash2, Database, ChevronDown, ChevronUp, Key, X, Save, Archive, MessageSquare, Upload } from 'lucide-react';
+import { Building2, Plus, LogOut, CheckCircle, AlertCircle, Edit, Trash2, Database, ChevronDown, ChevronUp, Key, X, Save, Archive, MessageSquare, Upload, GraduationCap, Lock, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import SchoolCrestImage from './SchoolCrestImage';
@@ -38,6 +38,7 @@ import {
   DEFAULT_TIMES_OPEN,
 } from '../utils/schoolDataHandlers';
 import { computeCumulativePromotion } from '../utils/calculations';
+import { isBeceMockEnabledForInstitution } from '../utils/beceMockEngine';
 import {
   TERM_KEYS,
   computeNextAcademicYear,
@@ -137,6 +138,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
   const [switchingTerm, setSwitchingTerm] = useState(false);
   const [pendingYearRollover, setPendingYearRollover] = useState(null); // { inst, nextAcademicYear, promoteLearners, confirmText, acknowledgeNonTerm3 }
   const [rollingOverYear, setRollingOverYear] = useState(false);
+  const [togglingMockInstId, setTogglingMockInstId] = useState(null);
   // Form State
   const [schoolName, setSchoolName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -419,6 +421,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         academicYear: academicYear.trim() || "2026/2027",
         schoolCrestUrl: schoolCrestUrl.trim(),
         gradingFormula: 'default',
+        beceMockEnabled: false,
         smsConfig: {
           provider: 'mnotify',
           apiKey: initialSmsApiKey.trim(),
@@ -799,6 +802,61 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
     }
   };
 
+  const handleToggleBeceMockAccess = async (inst) => {
+    if (!inst?.id || togglingMockInstId) return;
+    const currentlyEnabled = isBeceMockEnabledForInstitution(inst);
+    const nextEnabled = !currentlyEnabled;
+
+    if (currentlyEnabled) {
+      const ok = window.confirm(
+        `Revoke Basic 9 Mock Portal access for "${inst.schoolName}"?\n\nTheir Headmaster will no longer see the Basic 9 Mocks tab (existing mock records remain safely preserved if you re-enable it later).`
+      );
+      if (!ok) return;
+    }
+
+    setTogglingMockInstId(inst.id);
+    const toastId = toast.loading(
+      nextEnabled
+        ? `Granting Basic 9 Mock access to ${inst.schoolName}...`
+        : `Revoking Basic 9 Mock access for ${inst.schoolName}...`
+    );
+    try {
+      const nowIso = new Date().toISOString();
+      await setDoc(
+        doc(db, 'institutions', inst.id),
+        {
+          beceMockEnabled: nextEnabled,
+          beceMockUpdatedAt: nowIso,
+          ...(nextEnabled ? { beceMockGrantedAt: nowIso } : {}),
+        },
+        { merge: true }
+      );
+      setInstitutions((prev) =>
+        prev.map((item) =>
+          item.id === inst.id
+            ? {
+                ...item,
+                beceMockEnabled: nextEnabled,
+                beceMockUpdatedAt: nowIso,
+                ...(nextEnabled ? { beceMockGrantedAt: nowIso } : {}),
+              }
+            : item
+        )
+      );
+      toast.success(
+        nextEnabled
+          ? `Granted Basic 9 Mock Portal to ${inst.schoolName}! Their Headmaster will now see the Basic 9 Mocks tab.`
+          : `Revoked Basic 9 Mock Portal for ${inst.schoolName}.`,
+        { id: toastId }
+      );
+    } catch (err) {
+      console.error('Toggle BECE Mock access error:', err);
+      toast.error('Failed to update Basic 9 Mock Portal permission.', { id: toastId });
+    } finally {
+      setTogglingMockInstId(null);
+    }
+  };
+
   const deleteInstitution = (inst) => {
     const id = inst.id;
     const name = inst.schoolName;
@@ -1003,17 +1061,18 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                 <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Academic Year</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Active Term</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">SMS &amp; Package</th>
+                <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Basic 9 Mocks</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800/60 font-medium">
               {loading ? (
                 <tr>
-                  <td colSpan="7" className="text-center py-12 text-zinc-500">Loading schools...</td>
+                  <td colSpan="8" className="text-center py-12 text-zinc-500">Loading schools...</td>
                 </tr>
               ) : institutions.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="text-center py-12 text-zinc-500">No schools registered yet.</td>
+                  <td colSpan="8" className="text-center py-12 text-zinc-500">No schools registered yet.</td>
                 </tr>
               ) : (
                 institutions.map(inst => (
@@ -1135,6 +1194,38 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                           );
                         })()}
                       </td>
+                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                        {(() => {
+                          const mockGranted = isBeceMockEnabledForInstitution(inst);
+                          const isBusy = togglingMockInstId === inst.id;
+                          return (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleBeceMockAccess(inst)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                                mockGranted
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100'
+                                  : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300'
+                              }`}
+                              title={
+                                mockGranted
+                                  ? 'Basic 9 Mock Portal is ENABLED for this Headmaster. Click to revoke.'
+                                  : 'Basic 9 Mock Portal is LOCKED. Click to grant access to this Headmaster.'
+                              }
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : mockGranted ? (
+                                <GraduationCap className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5" />
+                              )}
+                              <span>{mockGranted ? 'Granted ✓' : 'Grant Access'}</span>
+                            </button>
+                          );
+                        })()}
+                      </td>
                       <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-1">
                           <button
@@ -1205,7 +1296,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                     {/* Expanded Content: Teacher Accounts */}
                     {expandedInstId === inst.id && (
                       <tr className="bg-zinc-50/50 dark:bg-zinc-900/20 border-b border-zinc-200 dark:border-zinc-800/50">
-                        <td colSpan="7" className="p-0">
+                        <td colSpan="8" className="p-0">
                           <div className="px-10 py-4">
                             <h4 className="text-[11px] uppercase tracking-wider font-bold text-zinc-500 mb-3 flex items-center gap-2">
                               Enrolled Teachers / Admins ({inst.teachers?.length || 0})

@@ -167,6 +167,14 @@ export function isBeceMockProfile(profile) {
   return profile.role === BECE_MOCK_ROLE || profile.portalType === BECE_MOCK_PORTAL_TYPE;
 }
 
+/**
+ * Single source of truth for whether a school institution has been granted
+ * access to the Basic 9 BECE Mock Analysis Portal by the Senior Super Admin.
+ */
+export function isBeceMockEnabledForInstitution(institution) {
+  return Boolean(institution && institution.beceMockEnabled === true);
+}
+
 export function getGradingPreset(presetId = 'websba_90') {
   return BECE_GRADING_PRESETS[presetId] || BECE_GRADING_PRESETS.websba_90;
 }

@@ -5,7 +5,7 @@ import Roster from './components/Roster';
 import ParentsSmsTab from './components/ParentsSmsTab';
 import PublicParentReportView from './components/PublicParentReportView';
 import Basic9MockPortal from './components/Basic9MockPortal';
-import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockProfile } from './utils/beceMockEngine';
+import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockEnabledForInstitution, isBeceMockProfile } from './utils/beceMockEngine';
 import Gradebook from './components/Gradebook';
 import KgAssessmentBook from './components/KgAssessmentBook';
 import ConsolidatedView from './components/ConsolidatedView';
@@ -1445,8 +1445,38 @@ if (userProfile?.isSeniorSuperUser) {
     );
   }
 
-  // 3a. Basic 9 BECE Mock Coordinator Routing (Dedicated Login OR Basic 9 Class Teacher switched to Mock Portal)
-  if (isBeceMockProfile(userProfile) || (viewingMockPortal && schoolMockDocUid)) {
+  // 3a. Basic 9 BECE Mock Coordinator Routing (Gated by Senior Super Admin school grant)
+  const isMockFeatureEnabled = isBeceMockEnabledForInstitution(institution);
+  if (isBeceMockProfile(userProfile) && !isMockFeatureEnabled) {
+    return (
+      <div className="min-h-screen bg-zinc-50 dark:bg-[#09090b] flex flex-col items-center justify-center p-6 text-center">
+        <div className="glass-card max-w-md w-full p-8 border border-zinc-200 dark:border-zinc-800 space-y-4">
+          {institution?.schoolCrestUrl && (
+            <SchoolCrestImage src={institution.schoolCrestUrl} className="w-16 h-16 object-contain mx-auto bg-white rounded p-1" alt="School Crest" />
+          )}
+          <h2 className="text-base font-black text-zinc-900 dark:text-white uppercase tracking-wide">
+            Basic 9 Mock Portal Restricted
+          </h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            The Basic 9 BECE Mock Analysis Portal is not currently enabled for{' '}
+            <strong>{institution?.schoolName || 'this school'}</strong>.
+          </p>
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-lg p-3 font-semibold">
+            Please contact the Senior Super Admin to grant Basic 9 Mock Portal access to your school.
+          </p>
+          <button
+            onClick={handleLogout}
+            className="w-full bg-zinc-900 dark:bg-zinc-800 hover:bg-zinc-800 dark:hover:bg-zinc-700 text-white rounded-lg py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            Log Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isMockFeatureEnabled && (isBeceMockProfile(userProfile) || (viewingMockPortal && schoolMockDocUid))) {
     const targetMockUid = isBeceMockProfile(userProfile) ? currentUser.uid : schoolMockDocUid;
     return (
       <>
@@ -1577,7 +1607,7 @@ if (userProfile?.isSeniorSuperUser) {
 
         {/* Global Controls */}
         <div className="flex flex-wrap items-center gap-1 sm:gap-2 max-w-full shrink-0">
-          {!isSubjectTeacherMode && schoolMockDocUid && isBasic9ClassName(activeClassEntry?.className || metadata?.classLevel || userProfile?.assignedClass) && (
+          {!isSubjectTeacherMode && isMockFeatureEnabled && schoolMockDocUid && isBasic9ClassName(activeClassEntry?.className || metadata?.classLevel || userProfile?.assignedClass) && (
             <button
               type="button"
               onClick={() => setViewingMockPortal(true)}
