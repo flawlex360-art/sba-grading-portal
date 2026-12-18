@@ -68,6 +68,7 @@ import {
   generateMockAnalyticsSummaryPdf,
   generateMockBroadsheetPdf,
   generateMockReportCardsPdf,
+  printMockBroadsheet,
   printMockReportCards,
 } from '../utils/beceMockPdfGenerator';
 import { exportMockAnalysisToExcel } from '../utils/beceMockExcelExport';
@@ -132,8 +133,14 @@ export default function Basic9MockPortal({
   const [portalData, setPortalData] = useState(null);
   const [saveState, setSaveState] = useState('synced'); // 'synced' | 'saving' | 'error'
 
-  // Candidates UI state
+  // Candidates & WebSBA Basic 9 Import UI state
   const [syncingBs9, setSyncingBs9] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importClasses, setImportClasses] = useState([]); // [{ uid, className, teacherName, isBasic9, activeTerm, termsData }]
+  const [importSelectedUids, setImportSelectedUids] = useState([]);
+  const [importTerm, setImportTerm] = useState('Term 1');
+  const [importOverwriteContacts, setImportOverwriteContacts] = useState(false);
+  const [importCopyMeta, setImportCopyMeta] = useState(true);
   const [indexPrefix, setIndexPrefix] = useState('');
   const [indexStart, setIndexStart] = useState('1');
   const [newCandName, setNewCandName] = useState('');
@@ -150,6 +157,7 @@ export default function Basic9MockPortal({
   const [bsSearch, setBsSearch] = useState('');
   const [bsFilter, setBsFilter] = useState('ALL'); // 'ALL' | 'PASS' | 'NEAR' | 'INTERVENE'
   const [bsGender, setBsGender] = useState('ALL'); // 'ALL' | 'M' | 'F'
+  const [isPrintingBroadsheet, setIsPrintingBroadsheet] = useState(false);
 
   // Report Card & Print / PDF modal state
   const [selectedReportSn, setSelectedReportSn] = useState(null);
@@ -473,17 +481,17 @@ export default function Basic9MockPortal({
     }
   };
 
-  const handleSyncFromBasic9 = async () => {
+  const handleOpenImportFromWebSba = async () => {
     const instId = institution?.id || portalData?.institutionId;
     if (!instId || !db) {
-      toast.error('No linked school institution found for Basic 9 sync.');
+      toast.error('No linked school institution found for WebSBA import.');
       return;
     }
     setSyncingBs9(true);
     try {
       const qTeachers = query(collection(db, 'teachers'), where('institutionId', '==', instId));
       const snap = await getDocs(qTeachers);
-      const bs9Teachers = [];
+      const classTeachers = [];
       snap.forEach((d) => {
         const t = { uid: d.id, ...d.data() };
         if (
@@ -491,58 +499,137 @@ export default function Basic9MockPortal({
           !t.isSeniorSuperUser &&
           t.role !== 'subject_teacher' &&
           t.role !== 'bece_mock_coordinator' &&
-          isBasic9ClassName(t.assignedClass)
+          t.portalType !== 'bece_mock' &&
+          t.assignedClass &&
+          t.assignedClass !== 'Subject Teacher'
         ) {
-          bs9Teachers.push(t);
+          classTeachers.push(t);
         }
       });
 
-      if (bs9Teachers.length === 0) {
-        toast.error('No Basic 9 (BS. 9) class found in your school yet.');
-        setSyncingBs9(false);
+      if (classTeachers.length === 0) {
+        toast.error('No WebSBA classes found in this school yet.');
         return;
       }
 
-      const incomingStudents = [];
-      for (const t of bs9Teachers) {
-        const sSnap = await getDoc(doc(db, 'schools', t.uid));
-        if (!sSnap.exists()) continue;
-        const sData = sSnap.data();
-        const termKey = sData.activeTerm || institution?.activeTerm || 'Term 1';
-        const roster = sData.terms?.[termKey]?.students || sData.terms?.['Term 1']?.students || [];
-        roster.forEach((stu) => {
-          if (stu?.name && String(stu.name).trim()) {
-            incomingStudents.push({
-              ...stu,
-              sourceClass: t.assignedClass,
-            });
-          }
-        });
-      }
-
-      if (incomingStudents.length === 0) {
-        toast.error('Basic 9 roster is currently empty.');
-        setSyncingBs9(false);
-        return;
-      }
-
-      const merged = syncCandidatesFromBs9Rosters(portalData?.candidates || [], incomingStudents);
-      mutatePortal(
-        (prev) => ({
-          ...prev,
-          candidates: merged.candidates,
-        }),
-        { immediate: true }
+      const loaded = await Promise.all(
+        classTeachers.map(async (t) => {
+          const sSnap = await getDoc(doc(db, 'schools', t.uid));
+          const sData = sSnap.exists() ? sSnap.data() : {};
+          const termsObj = sData.terms && typeof sData.terms === 'object' ? sData.terms : {};
+          const preferredTerm = sData.activeTerm || institution?.activeTerm || 'Term 1';
+          const className = sData.metadata?.classLevel || t.assignedClass || 'Class';
+          return {
+            uid: t.uid,
+            className,
+            teacherName: sData.metadata?.teacherName || t.name || '',
+            isBasic9: isBasic9ClassName(className),
+            activeTerm: preferredTerm,
+            termsData: termsObj,
+          };
+        })
       );
-      toast.success(
-        `Synced from ${bs9Teachers.map((t) => t.assignedClass).join(' & ')}: ${merged.addedCount} added, ${merged.updatedCount} updated (${merged.candidates.length} total).`
-      );
+
+      // Sort Basic 9 classes to the very top, then natural class order
+      loaded.sort((a, b) => {
+        if (a.isBasic9 !== b.isBasic9) return a.isBasic9 ? -1 : 1;
+        return String(a.className).localeCompare(String(b.className), undefined, { numeric: true });
+      });
+
+      const defaultSelected = loaded.filter((c) => c.isBasic9).map((c) => c.uid);
+      const defaultTerm =
+        loaded.find((c) => c.isBasic9)?.activeTerm ||
+        institution?.activeTerm ||
+        'Term 1';
+
+      setImportClasses(loaded);
+      setImportSelectedUids(defaultSelected);
+      setImportTerm(defaultTerm);
+      setImportModalOpen(true);
     } catch (err) {
-      console.error('BS. 9 sync error:', err);
-      toast.error('Failed to sync Basic 9 roster.');
+      console.error('Failed to load WebSBA classes:', err);
+      toast.error('Could not load WebSBA class rosters.');
     } finally {
       setSyncingBs9(false);
     }
+  };
+
+  const getRosterForClassTerm = (clsItem, termName) => {
+    if (!clsItem?.termsData) return [];
+    const direct = clsItem.termsData?.[termName]?.students;
+    if (Array.isArray(direct) && direct.length > 0) {
+      return direct.filter((s) => s?.name && String(s.name).trim());
+    }
+    const fallbackOrder = [clsItem.activeTerm, 'Term 3', 'Term 2', 'Term 1'].filter(Boolean);
+    for (const tk of fallbackOrder) {
+      const arr = clsItem.termsData?.[tk]?.students;
+      if (Array.isArray(arr) && arr.length > 0) {
+        return arr.filter((s) => s?.name && String(s.name).trim());
+      }
+    }
+    return [];
+  };
+
+  const handleConfirmWebSbaImport = () => {
+    const selectedItems = importClasses.filter((c) => importSelectedUids.includes(c.uid));
+    if (selectedItems.length === 0) {
+      toast.error('Select at least one WebSBA class to import from.');
+      return;
+    }
+
+    const incomingStudents = [];
+    selectedItems.forEach((clsItem) => {
+      const roster = getRosterForClassTerm(clsItem, importTerm);
+      roster.forEach((stu) => {
+        incomingStudents.push({
+          ...stu,
+          sourceClass: clsItem.className,
+        });
+      });
+    });
+
+    if (incomingStudents.length === 0) {
+      toast.error('Selected WebSBA class roster is currently empty.');
+      return;
+    }
+
+    const merged = syncCandidatesFromBs9Rosters(portalData?.candidates || [], incomingStudents, {
+      overwriteContacts: importOverwriteContacts,
+    });
+
+    mutatePortal(
+      (prev) => {
+        const nextMocks = { ...(prev.mocks || {}) };
+        if (importCopyMeta && nextMocks[activeMock.id] && Object.keys(merged.importedMetaBySn || {}).length > 0) {
+          const curMock = nextMocks[activeMock.id];
+          const nextCandMeta = { ...(curMock.candidateMeta || {}) };
+          for (const [snKey, patch] of Object.entries(merged.importedMetaBySn)) {
+            const cur = nextCandMeta[snKey] || {};
+            nextCandMeta[snKey] = {
+              ...cur,
+              attendance: cur.attendance || patch.attendance || '',
+              conduct: cur.conduct || patch.conduct || '',
+              interest: cur.interest || patch.interest || '',
+            };
+          }
+          nextMocks[activeMock.id] = {
+            ...curMock,
+            candidateMeta: nextCandMeta,
+          };
+        }
+        return {
+          ...prev,
+          candidates: merged.candidates,
+          mocks: nextMocks,
+        };
+      },
+      { immediate: true }
+    );
+
+    setImportModalOpen(false);
+    toast.success(
+      `Imported from ${selectedItems.map((c) => c.className).join(' & ')}: ${merged.addedCount} added, ${merged.updatedCount} updated (${merged.candidates.length} total).`
+    );
   };
 
   const handleAutoFillIndexNumbers = (overwriteExisting = false) => {
@@ -841,6 +928,26 @@ export default function Basic9MockPortal({
         }),
       `Downloaded ${activeMock.title} Master Aggregate Broadsheet PDF!`
     );
+
+  const handlePrintBroadsheet = async () => {
+    if (isPrintingBroadsheet || analysis.rankedCandidates.length === 0) return;
+    setIsPrintingBroadsheet(true);
+    try {
+      await printMockBroadsheet({
+        candidates: portalData?.candidates || [],
+        mock: activeMock,
+        metadata: portalData?.metadata || {},
+        institution,
+        subjects: activeSubjects,
+        analysis,
+      });
+    } catch (err) {
+      console.error('Mock broadsheet print failed:', err);
+      toast.error(err?.message || 'Could not open print dialog.');
+    } finally {
+      setIsPrintingBroadsheet(false);
+    }
+  };
 
   const handleDownloadAnalyticsPdf = () =>
     withPdfGuard(
@@ -1177,6 +1284,29 @@ export default function Basic9MockPortal({
               </div>
             </div>
 
+            {/* Quick Import Banner when Candidates list is empty */}
+            {(portalData.candidates || []).length === 0 && (
+              <div className="glass-card p-4 border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-black text-emerald-900 dark:text-emerald-200">
+                    Start Fast: Import Learners From Your WebSBA Basic 9 Class
+                  </div>
+                  <p className="text-xs text-emerald-800/80 dark:text-emerald-300/80 mt-0.5">
+                    Pull student names, gender, dates of birth, and parent contact details straight from your school&apos;s Basic 9 class roster.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenImportFromWebSba}
+                  disabled={syncingBs9}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                >
+                  {syncingBs9 ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  Import From WebSBA Basic 9
+                </button>
+              </div>
+            )}
+
             {/* Mock Settings & Grading Scale Card */}
             <div className="glass-card p-5 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
@@ -1401,12 +1531,12 @@ export default function Basic9MockPortal({
                 </div>
                 <button
                   type="button"
-                  onClick={handleSyncFromBasic9}
+                  onClick={handleOpenImportFromWebSba}
                   disabled={syncingBs9}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
                 >
                   {syncingBs9 ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  1-Click Sync from Basic 9 Roster
+                  Import From WebSBA Basic 9
                 </button>
               </div>
 
@@ -1902,7 +2032,16 @@ export default function Basic9MockPortal({
                 </button>
                 <button
                   type="button"
-                  disabled={isGeneratingPdf}
+                  disabled={isPrintingBroadsheet || analysis.rankedCandidates.length === 0}
+                  onClick={handlePrintBroadsheet}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-bold shadow-sm disabled:opacity-50"
+                >
+                  {isPrintingBroadsheet ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                  Print Master Sheet
+                </button>
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf || analysis.rankedCandidates.length === 0}
                   onClick={handleDownloadBroadsheetPdf}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
                 >
@@ -1926,6 +2065,10 @@ export default function Basic9MockPortal({
                           <div className="text-[11px] font-normal text-zinc-500">{sub.group === 'CORE' ? 'Core' : 'Elec'}</div>
                         </th>
                       ))}
+                      <th className="px-2.5 py-2.5 text-center whitespace-nowrap">
+                        <div>Total</div>
+                        <div className="text-[11px] font-normal text-zinc-500">({analysis.overview.maxPossibleTotal})</div>
+                      </th>
                       <th className="px-2.5 py-2.5 text-center">Agg</th>
                       <th className="px-3 py-2.5 text-left">Standing</th>
                       <th className="px-2.5 py-2.5 text-center">Pos</th>
@@ -1959,6 +2102,7 @@ export default function Basic9MockPortal({
                             </td>
                           );
                         })}
+                        <td className="px-2.5 py-2 text-center font-bold tabular-nums">{cand.isSat ? cand.totalScore : '—'}</td>
                         <td className="px-2.5 py-2 text-center font-black tabular-nums">{cand.aggregate ?? '—'}</td>
                         <td className="px-3 py-2">
                           <span
@@ -1987,6 +2131,9 @@ export default function Basic9MockPortal({
                           {sa.isWritten && sa.meanGrade !== null ? sa.meanGrade : '—'}
                         </td>
                       ))}
+                      <td className="px-2.5 py-2.5 text-center font-bold tabular-nums">
+                        {analysis.overview.sat > 0 ? analysis.overview.meanTotal : '—'}
+                      </td>
                       <td className="px-2.5 py-2.5 text-center font-black">{analysis.overview.meanAggregate ?? '—'}</td>
                       <td className="px-3 py-2.5 text-left">Mean Agg</td>
                       <td className="px-2.5 py-2.5 text-center">—</td>
@@ -2893,6 +3040,168 @@ export default function Basic9MockPortal({
                 >
                   {deletingMock ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                   {deletingMock ? 'Deleting...' : 'Delete Permanently'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Import Learners From WebSBA Basic 9 Class Modal */}
+      {importModalOpen && (() => {
+        const selectedCls = importClasses.filter((c) => importSelectedUids.includes(c.uid));
+        const previewStudents = selectedCls.flatMap((c) => getRosterForClassTerm(c, importTerm));
+        const withParents = previewStudents.filter((s) => s.parentName && String(s.parentName).trim()).length;
+        const withPhones = previewStudents.filter((s) => s.parentPhone && String(s.parentPhone).trim()).length;
+        const withDobs = previewStudents.filter((s) => (s.dateOfBirth || s.dob) && String(s.dateOfBirth || s.dob).trim()).length;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setImportModalOpen(false)}
+          >
+            <div
+              className="bg-white dark:bg-[#0c0c0f] w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-900 dark:text-white">
+                    Import Learners From WebSBA Class
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Select your school&apos;s Basic 9 class(es) to import names, gender, DOB, and parent contacts without overwriting existing WAEC index numbers or mock scores.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(false)}
+                  className="p-1 text-zinc-400 hover:text-zinc-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Term Picker */}
+              <div className="flex items-center justify-between gap-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2">
+                <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300">Source WebSBA Term:</span>
+                <select
+                  value={importTerm}
+                  onChange={(e) => setImportTerm(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#09090b] text-xs font-bold"
+                >
+                  <option value="Term 1">Term 1</option>
+                  <option value="Term 2">Term 2</option>
+                  <option value="Term 3">Term 3</option>
+                </select>
+              </div>
+
+              {/* Class List */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase text-zinc-500">
+                  Choose WebSBA Class(es) ({importSelectedUids.length} Selected)
+                </div>
+                <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl divide-y divide-zinc-100 dark:divide-zinc-800 max-h-48 overflow-y-auto">
+                  {importClasses.map((cls) => {
+                    const checked = importSelectedUids.includes(cls.uid);
+                    const count = getRosterForClassTerm(cls, importTerm).length;
+                    return (
+                      <label
+                        key={cls.uid}
+                        className={`px-3 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-900/50 ${
+                          checked ? 'bg-emerald-50/50 dark:bg-emerald-950/20' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setImportSelectedUids((prev) =>
+                                prev.includes(cls.uid)
+                                  ? prev.filter((id) => id !== cls.uid)
+                                  : [...prev, cls.uid]
+                              )
+                            }
+                            className="rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold text-zinc-900 dark:text-white flex items-center gap-1.5">
+                              <span>{cls.className}</span>
+                              {cls.isBasic9 && (
+                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
+                                  Basic 9
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-zinc-500 truncate">
+                              {cls.teacherName || 'Class Teacher'}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-bold text-zinc-600 dark:text-zinc-300 shrink-0 tabular-nums">
+                          {count} learner{count === 1 ? '' : 's'}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live Preview Breakdown */}
+              <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-900/50 p-3 text-xs space-y-1">
+                <div className="font-bold text-indigo-900 dark:text-indigo-200">
+                  Ready to Import: {previewStudents.length} Learner{previewStudents.length === 1 ? '' : 's'}
+                </div>
+                <div className="text-[11px] text-indigo-800/80 dark:text-indigo-300/80 flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>Parent Names: <strong>{withParents}</strong></span>
+                  <span>Parent Phones: <strong>{withPhones}</strong></span>
+                  <span>Dates of Birth: <strong>{withDobs}</strong></span>
+                </div>
+              </div>
+
+              {/* Options */}
+              <div className="space-y-2 text-xs">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importOverwriteContacts}
+                    onChange={(e) => setImportOverwriteContacts(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-emerald-600"
+                  />
+                  <span className="text-zinc-700 dark:text-zinc-300">
+                    Overwrite existing parent names, phones &amp; DOBs with latest WebSBA details (WAEC Index Numbers &amp; Mock Scores are always kept safe)
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importCopyMeta}
+                    onChange={(e) => setImportCopyMeta(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-emerald-600"
+                  />
+                  <span className="text-zinc-700 dark:text-zinc-300">
+                    Also fill blank Attendance, Conduct &amp; Interest for <strong>{activeMock.title}</strong>
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-bold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={previewStudents.length === 0}
+                  onClick={handleConfirmWebSbaImport}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Import {previewStudents.length} Learner{previewStudents.length === 1 ? '' : 's'}
                 </button>
               </div>
             </div>

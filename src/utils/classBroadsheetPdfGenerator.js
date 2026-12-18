@@ -335,6 +335,12 @@ export function prepareClassBroadsheetModel({
       ? Math.round((meanGradeValues.reduce((s, v) => s + v, 0) / meanGradeValues.length) * 10) / 10
       : null;
 
+  const meanTotal =
+    !isKgMode && sat > 0
+      ? Math.round((satRows.reduce((s, r) => s + (Number(r.overallTotal) || 0), 0) / sat) * 10) / 10
+      : null;
+  const maxPossibleTotal = orderedSubjects.length * 100;
+
   const schoolName = String(institution?.schoolName || metadata?.schoolName || 'BASIC SCHOOL').trim().toUpperCase();
   const district = String(metadata?.district || institution?.district || '').trim().toUpperCase();
   const classLevel = String(metadata?.classLevel || 'CLASS').trim().toUpperCase();
@@ -370,6 +376,8 @@ export function prepareClassBroadsheetModel({
       passRate,
       meanAggregate,
       overallMeanGrade,
+      meanTotal,
+      maxPossibleTotal,
     },
     header: {
       schoolName,
@@ -535,13 +543,14 @@ export async function generateClassBroadsheetPdf({
   const centerX = marginX + usableW / 2;
 
   const subCount = Math.max(bs.subjects.length, 1);
-  const wSn = 13.0;
-  const wName = subCount <= 9 ? 76.0 : 64.0;
-  const wSex = 11.0;
-  const wAgg = bs.isKgMode ? 20.0 : 17.0;
-  const wStanding = 36.0;
-  const wPos = 14.5;
-  const fixedW = wSn + wName + wSex + wAgg + wStanding + wPos;
+  const wSn = 12.0;
+  const wName = bs.isKgMode ? 76.0 : subCount <= 9 ? 65.0 : 54.0;
+  const wSex = 10.0;
+  const wTotal = bs.isKgMode ? 0 : 16.5;
+  const wAgg = bs.isKgMode ? 20.0 : 15.5;
+  const wStanding = 35.5;
+  const wPos = 14.0;
+  const fixedW = wSn + wName + wSex + wTotal + wAgg + wStanding + wPos;
   const wSub = (usableW - fixedW) / subCount;
 
   const summaryColLabel = bs.isKgMode
@@ -560,6 +569,9 @@ export async function generateClassBroadsheetPdf({
       w: wSub,
       align: 'center',
     })),
+    ...(!bs.isKgMode
+      ? [{ label: 'Total', subLabel: `(${bs.overview.maxPossibleTotal || subCount * 100})`, w: wTotal, align: 'center' }]
+      : []),
     { label: summaryColLabel.label, subLabel: summaryColLabel.subLabel, w: wAgg, align: 'center' },
     { label: 'Standing', subLabel: '', w: wStanding, align: 'left' },
     { label: bs.isKgMode ? 'No.' : 'Pos', subLabel: '', w: wPos, align: 'center' },
@@ -635,6 +647,7 @@ export async function generateClassBroadsheetPdf({
         const c = row.cells[sub.key];
         return { text: c?.display || '—', bold: Boolean(c?.isBestSix || (!bs.isJhsMode && c?.isRecorded)) };
       }),
+      ...(!bs.isKgMode ? [{ text: row.isSat ? String(row.overallTotal) : '—', bold: true }] : []),
       { text: row.summaryVal, bold: true },
       { text: row.standing, bold: row.isPass },
       { text: bs.isKgMode ? String(row.sn) : row.position, bold: true },
@@ -701,6 +714,9 @@ export async function generateClassBroadsheetPdf({
   const tailLabel = bs.isKgMode ? 'On-Track' : bs.isJhsMode ? 'Mean Agg' : 'Mean Grd';
 
   const summaryTail = [
+    ...(!bs.isKgMode
+      ? [{ w: wTotal, text: bs.overview.meanTotal !== null ? String(bs.overview.meanTotal) : '—', align: 'center' }]
+      : []),
     { w: wAgg, text: tailSummary, align: 'center' },
     { w: wStanding, text: tailLabel, align: 'left' },
     { w: wPos, text: '—', align: 'center' },
@@ -781,6 +797,7 @@ export function buildClassBroadsheetPrintHtml(options = {}) {
             return `<td class="c${isB ? ' bold' : ''}">${escapeHtml(c?.display || '—')}</td>`;
           })
           .join('')}
+        ${!bs.isKgMode ? `<td class="c bold">${escapeHtml(row.isSat ? String(row.overallTotal) : '—')}</td>` : ''}
         <td class="c bold">${escapeHtml(row.summaryVal)}</td>
         <td class="l${row.isPass ? ' bold' : ''}">${escapeHtml(row.standing)}</td>
         <td class="c bold">${escapeHtml(bs.isKgMode ? String(row.sn) : row.position)}</td>
@@ -843,9 +860,10 @@ export function buildClassBroadsheetPrintHtml(options = {}) {
             (s) => `<th>${escapeHtml(s.short)}<span class="sub-lbl">${escapeHtml(s.subLabel)}</span></th>`
           )
           .join('')}
-        <th style="width:6.5%">${summaryColTitle}</th>
-        <th class="l" style="width:13%">Standing</th>
-        <th style="width:5.5%">${bs.isKgMode ? 'No.' : 'Pos'}</th>
+        ${!bs.isKgMode ? `<th style="width:6%">Total<span class="sub-lbl">(${escapeHtml(bs.overview.maxPossibleTotal || bs.subjects.length * 100)})</span></th>` : ''}
+        <th style="width:6%">${summaryColTitle}</th>
+        <th class="l" style="width:12.5%">Standing</th>
+        <th style="width:5%">${bs.isKgMode ? 'No.' : 'Pos'}</th>
       </tr>
     </thead>
     <tbody>${bodyRows}</tbody>
@@ -853,6 +871,7 @@ export function buildClassBroadsheetPrintHtml(options = {}) {
       <tr>
         <td colspan="3" style="text-align:right">${bs.isKgMode ? 'CLASS TYPICAL RATING:' : 'CLASS MEAN GRADE:'}</td>
         ${bs.subjectMeans.map((sm) => `<td class="c">${escapeHtml(sm.display)}</td>`).join('')}
+        ${!bs.isKgMode ? `<td class="c">${escapeHtml(bs.overview.meanTotal !== null ? String(bs.overview.meanTotal) : '—')}</td>` : ''}
         <td class="c">${escapeHtml(tailVal)}</td>
         <td class="l">${escapeHtml(tailLabel)}</td>
         <td class="c">—</td>

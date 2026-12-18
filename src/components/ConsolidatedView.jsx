@@ -319,6 +319,7 @@ export default function ConsolidatedView({
       bs.isKgMode ? 'Learner Name' : 'Candidate / Student Name',
       'Sex',
       ...bs.subjects.map((s) => `${s.short} (${s.subLabel})`),
+      ...(!bs.isKgMode ? [`Total (${bs.overview.maxPossibleTotal || bs.subjects.length * 100})`] : []),
       summaryTitle,
       'Standing',
       bs.isKgMode ? 'No.' : 'Pos',
@@ -331,6 +332,7 @@ export default function ConsolidatedView({
         `"${r.name}"`,
         r.gender,
         ...bs.subjects.map((s) => r.cells[s.key]?.display || '-'),
+        ...(!bs.isKgMode ? [r.isSat ? r.overallTotal : '-'] : []),
         r.summaryVal,
         `"${r.standing}"`,
         bs.isKgMode ? r.sn : r.position,
@@ -726,6 +728,14 @@ export default function ConsolidatedView({
                     <div className="text-[11px] font-normal text-zinc-600">{sub.subLabel}</div>
                   </th>
                 ))}
+                {!bs.isKgMode && (
+                  <th className="border border-black px-2.5 py-2 text-center whitespace-nowrap">
+                    <div className="font-extrabold">Total</div>
+                    <div className="text-[11px] font-normal text-zinc-600">
+                      ({bs.overview.maxPossibleTotal || bs.subjects.length * 100})
+                    </div>
+                  </th>
+                )}
                 <th className="border border-black px-2.5 py-2 text-center whitespace-nowrap">
                   <div className="font-extrabold">{summaryColHeading}</div>
                   <div className="text-[11px] font-normal text-zinc-600">{summaryColSub}</div>
@@ -758,6 +768,11 @@ export default function ConsolidatedView({
                       </td>
                     );
                   })}
+                  {!bs.isKgMode && (
+                    <td className="border border-black px-2.5 py-1.5 text-center font-bold tabular-nums">
+                      {row.isSat ? row.overallTotal : '—'}
+                    </td>
+                  )}
                   <td className="border border-black px-2.5 py-1.5 text-center font-black tabular-nums">
                     {row.summaryVal}
                   </td>
@@ -776,7 +791,7 @@ export default function ConsolidatedView({
               {bs.rankedRows.length === 0 && (
                 <tr>
                   <td
-                    colSpan={bs.subjects.length + 6}
+                    colSpan={bs.subjects.length + (bs.isKgMode ? 6 : 7)}
                     className="border border-black px-4 py-10 text-center text-zinc-500"
                   >
                     No results available. Set up students and enter grades first.
@@ -795,6 +810,11 @@ export default function ConsolidatedView({
                       {sm.display}
                     </td>
                   ))}
+                  {!bs.isKgMode && (
+                    <td className="border border-black px-2.5 py-2 text-center font-bold tabular-nums">
+                      {bs.overview.meanTotal !== null ? bs.overview.meanTotal : '—'}
+                    </td>
+                  )}
                   <td className="border border-black px-2.5 py-2 text-center font-black tabular-nums">
                     {footerSummaryVal}
                   </td>

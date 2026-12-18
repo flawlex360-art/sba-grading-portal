@@ -74,6 +74,7 @@ export async function exportMockAnalysisToExcel({
     'Candidate Name',
     'Sex',
     ...computed.subjects.map((s) => `${s.short} (${s.group === 'CORE' ? 'Core' : 'Elec'})`),
+    `Total (${computed.overview.maxPossibleTotal})`,
     'BECE Agg',
     'Standing',
     'Pos',
@@ -92,6 +93,7 @@ export async function exportMockAnalysisToExcel({
         if (info.isAbsent) return 'ABS';
         return info.grade;
       }),
+      c.isSat ? c.totalScore : '-',
       c.aggregate !== null ? c.aggregate : '-',
       c.gesStanding,
       c.position,
@@ -104,6 +106,7 @@ export async function exportMockAnalysisToExcel({
     'CLASS MEAN GRADE',
     '',
     ...computed.subjectAnalytics.map((sa) => (sa.isWritten && sa.meanGrade !== null ? sa.meanGrade : '-')),
+    computed.overview.sat > 0 ? computed.overview.meanTotal : '-',
     computed.overview.meanAggregate !== null ? computed.overview.meanAggregate : '-',
     'Mean Agg',
     '-',

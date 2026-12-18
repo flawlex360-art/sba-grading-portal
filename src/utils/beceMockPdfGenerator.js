@@ -689,15 +689,16 @@ export async function generateMockBroadsheetPdf({
   const headTeacherName = resolveHeadTeacherName(institution, metadata).toUpperCase();
   const coordinatorName = String(metadata?.coordinatorName || metadata?.teacherName || '').trim().toUpperCase();
 
-  // Dynamic column geometry for grades-only layout with +2pt typography & Pos in last column
+  // Dynamic column geometry for grades-only layout with Total Score, +2pt typography & Pos in last column
   const subCount = computed.subjects.length;
-  const wIdx = 28.0;
-  const wName = subCount <= 9 ? 65.0 : 54.0;
-  const wSex = 11.0;
-  const wAgg = 16.0;
-  const wStanding = 34.0;
+  const wIdx = 27.0;
+  const wName = subCount <= 9 ? 55.0 : 45.0;
+  const wSex = 10.0;
+  const wTotal = 16.5;
+  const wAgg = 15.0;
+  const wStanding = 35.3;
   const wPos = 14.0;
-  const fixedW = wIdx + wName + wSex + wAgg + wStanding + wPos;
+  const fixedW = wIdx + wName + wSex + wTotal + wAgg + wStanding + wPos;
   const wSub = (usableW - fixedW) / Math.max(subCount, 1);
 
   const columns = [
@@ -710,6 +711,7 @@ export async function generateMockBroadsheetPdf({
       w: wSub,
       align: 'center',
     })),
+    { label: 'Total', subLabel: `(${computed.overview.maxPossibleTotal})`, w: wTotal, align: 'center' },
     { label: 'BECE', subLabel: 'Agg', w: wAgg, align: 'center' },
     { label: 'Standing', subLabel: '', w: wStanding, align: 'left' },
     { label: 'Pos', subLabel: '', w: wPos, align: 'center' },
@@ -806,6 +808,7 @@ export async function generateMockBroadsheetPdf({
         if (s.isAbsent) return { text: 'ABS', bold: false };
         return { text: String(s.grade), bold: Boolean(s.isBestSix) };
       }),
+      { text: cand.isSat ? String(cand.totalScore) : '—', bold: true },
       { text: cand.aggregate !== null ? String(cand.aggregate) : '—', bold: true },
       { text: cand.gesStanding, bold: cand.isGesPass },
       { text: cand.position || '—', bold: true },
@@ -851,8 +854,9 @@ export async function generateMockBroadsheetPdf({
     mx += wSub;
   });
 
-  // Mean Agg, Standing label, Pos dash
+  // Mean Total, Mean Agg, Standing label, Pos dash
   const summaryTail = [
+    { w: wTotal, text: computed.overview.sat > 0 ? String(computed.overview.meanTotal) : '—', align: 'center' },
     { w: wAgg, text: computed.overview.meanAggregate !== null ? String(computed.overview.meanAggregate) : '—', align: 'center' },
     { w: wStanding, text: 'Mean Agg', align: 'left' },
     { w: wPos, text: '—', align: 'center' },
@@ -1583,6 +1587,226 @@ export async function printMockReportCards(options = {}) {
           if (img.complete) {
             onImgDone();
           } else {
+            img.addEventListener('load', onImgDone, { once: true });
+            img.addEventListener('error', onImgDone, { once: true });
+          }
+        });
+        setTimeout(triggerPrint, 1500);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+/**
+ * Builds clean A4 Landscape HTML for printing the Basic 9 Master Aggregate Broadsheet directly
+ * (matches the saved Master Sheet PDF 1-to-1: Grades only, Total Score, BECE Agg, Standing, Pos last).
+ */
+export function buildMockBroadsheetPrintHtml({
+  candidates = [],
+  mock = {},
+  metadata = {},
+  institution = null,
+  subjects = BECE_DEFAULT_SUBJECTS,
+  analysis = null,
+} = {}) {
+  const computed = analysis || computeMockAnalysis({ candidates, mock, subjects });
+  if (computed.rankedCandidates.length === 0) {
+    throw new Error('No Basic 9 candidates available to print Master Sheet.');
+  }
+
+  const schoolName = String(institution?.schoolName || metadata?.schoolName || 'BASIC SCHOOL').trim().toUpperCase();
+  const district = String(metadata?.district || institution?.district || '').trim().toUpperCase();
+  const mockTitle = String(mock?.title || 'MOCK 1').trim().toUpperCase();
+  const academicYear = String(metadata?.academicYear || '2026/2027').trim();
+  const headTeacherName = resolveHeadTeacherName(institution, metadata).toUpperCase();
+  const coordinatorName = String(metadata?.coordinatorName || metadata?.teacherName || '').trim().toUpperCase();
+  const crestSrc = String(institution?.schoolCrestUrl || metadata?.schoolCrestUrl || '').trim();
+  const topLine = district ? `GHANA EDUCATION SERVICE &bull; ${escapePrintHtml(district)}` : 'GHANA EDUCATION SERVICE';
+
+  const bodyRows = computed.rankedCandidates
+    .map((cand) => {
+      const subTds = computed.subjects
+        .map((sub) => {
+          const s = cand.subjects[sub.key];
+          const val = !s || (!s.isEntered && !s.isAbsent) ? '—' : s.isAbsent ? 'ABS' : String(s.grade);
+          return `<td class="c${s?.isBestSix ? ' bold' : ''}">${escapePrintHtml(val)}</td>`;
+        })
+        .join('');
+
+      return `<tr class="${cand.isGesPass ? 'pass-row' : ''}">
+        <td class="c mono">${escapePrintHtml(cand.indexNumber || '—')}</td>
+        <td class="l bold">${escapePrintHtml(String(cand.name || '').toUpperCase())}</td>
+        <td class="c">${escapePrintHtml(cand.gender || '—')}</td>
+        ${subTds}
+        <td class="c bold">${escapePrintHtml(cand.isSat ? String(cand.totalScore) : '—')}</td>
+        <td class="c bold">${escapePrintHtml(cand.aggregate !== null ? String(cand.aggregate) : '—')}</td>
+        <td class="l${cand.isGesPass ? ' bold' : ''}">${escapePrintHtml(cand.gesStanding)}</td>
+        <td class="c bold">${escapePrintHtml(cand.position || '—')}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapePrintHtml(schoolName)} — Basic 9 ${escapePrintHtml(mockTitle)} Master Sheet</title>
+<style>
+  @page { size: A4 landscape; margin: 9mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; }
+  .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .emblem { width: 54px; height: 54px; object-fit: contain; }
+  .emblem-sp { width: 54px; height: 54px; }
+  .hdr-mid { flex: 1; text-align: center; }
+  .ges { font-size: 11.5pt; font-weight: 700; }
+  .school { font-size: 15.5pt; font-weight: 900; margin-top: 2px; }
+  .title { font-size: 11pt; font-weight: 800; margin-top: 2px; }
+  .meta { font-size: 9.5pt; margin-top: 3px; }
+  table { width: 100%; border-collapse: collapse; border: 1.5px solid #000; font-size: 9.1pt; }
+  th, td { border: 1px solid #000; padding: 4px 5px; }
+  thead th { background: #f4f4f5; font-weight: 800; font-size: 9pt; text-align: center; }
+  thead th.l { text-align: left; }
+  .sub-lbl { display: block; font-size: 8pt; font-weight: 400; margin-top: 1px; }
+  tr.pass-row { background: #f6fdf8; }
+  td.c { text-align: center; }
+  td.l { text-align: left; }
+  td.bold { font-weight: 700; }
+  td.mono { font-family: Consolas, 'Courier New', monospace; }
+  tfoot td { background: #f4f4f5; font-weight: 800; border-top: 1.5px solid #000; padding: 5px; }
+  .sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; margin-top: 28px; text-align: center; page-break-inside: avoid; }
+  .sig-line { border-top: 1.4px solid #000; width: 220px; margin: 0 auto 5px; }
+  .sig-role { font-size: 9.8pt; font-weight: 800; }
+  .sig-name { font-size: 9.5pt; font-weight: 700; margin-top: 2px; }
+</style>
+</head>
+<body>
+  <header class="hdr">
+    <img class="emblem" src="${escapePrintHtml(GHANA_COA_DATA_URI)}" alt="Ghana Coat of Arms" />
+    <div class="hdr-mid">
+      <div class="ges">${topLine}</div>
+      <div class="school">${escapePrintHtml(schoolName)}</div>
+      <div class="title">BASIC 9 — ${escapePrintHtml(mockTitle)} GRADES &amp; MASTER AGGREGATE SHEET (RANKED BEST TO WORST)</div>
+      <div class="meta">Academic Year: ${escapePrintHtml(academicYear)} | No. On Roll: ${escapePrintHtml(computed.overview.registered)} | Sat: ${escapePrintHtml(computed.overview.sat)} | Pass Rate (Agg 6–30): ${escapePrintHtml(computed.overview.pass6to30Rate)}% (${escapePrintHtml(computed.overview.pass6to30Count)}/${escapePrintHtml(computed.overview.sat)}) | Aggregate = 4 Core + Best 2 Electives</div>
+    </div>
+    ${crestSrc ? `<img class="emblem" src="${escapePrintHtml(crestSrc)}" alt="School Crest" />` : '<div class="emblem-sp"></div>'}
+  </header>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:9.5%">Index No.</th>
+        <th class="l" style="width:20%">Candidate Name</th>
+        <th style="width:3.6%">Sex</th>
+        ${computed.subjects
+          .map(
+            (sub) => `<th>${escapePrintHtml(sub.short)}<span class="sub-lbl">${sub.group === 'CORE' ? 'Core' : 'Elec'}</span></th>`
+          )
+          .join('')}
+        <th style="width:6%">Total<span class="sub-lbl">(${escapePrintHtml(computed.overview.maxPossibleTotal)})</span></th>
+        <th style="width:5.5%">BECE<span class="sub-lbl">Agg</span></th>
+        <th class="l" style="width:12.5%">Standing</th>
+        <th style="width:5%">Pos</th>
+      </tr>
+    </thead>
+    <tbody>${bodyRows}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="3" style="text-align:right">CLASS MEAN GRADE:</td>
+        ${computed.subjectAnalytics
+          .map((sa) => `<td class="c">${escapePrintHtml(sa.isWritten && sa.meanGrade !== null ? String(sa.meanGrade) : '—')}</td>`)
+          .join('')}
+        <td class="c">${escapePrintHtml(computed.overview.sat > 0 ? String(computed.overview.meanTotal) : '—')}</td>
+        <td class="c">${escapePrintHtml(computed.overview.meanAggregate !== null ? String(computed.overview.meanAggregate) : '—')}</td>
+        <td class="l">Mean Agg</td>
+        <td class="c">—</td>
+      </tr>
+    </tfoot>
+  </table>
+  <footer class="sigs">
+    <div>
+      <div class="sig-line"></div>
+      <div class="sig-role">FORM MASTER / CLASS TEACHER</div>
+      ${coordinatorName && coordinatorName !== 'BASIC 9 MOCK COORDINATOR' ? `<div class="sig-name">${escapePrintHtml(coordinatorName)}</div>` : ''}
+    </div>
+    <div>
+      <div class="sig-line"></div>
+      <div class="sig-role">HEADMASTER'S SIGNATURE &amp; STAMP</div>
+      ${headTeacherName ? `<div class="sig-name">${escapePrintHtml(headTeacherName)}</div>` : ''}
+    </div>
+  </footer>
+</body>
+</html>`;
+}
+
+/**
+ * Prints the Basic 9 Master Aggregate Broadsheet directly via an isolated A4 Landscape print iframe.
+ */
+export async function printMockBroadsheet(options = {}) {
+  const html = buildMockBroadsheetPrintHtml(options);
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { printed: false, html };
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+
+      const cleanup = () => {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1200);
+      };
+
+      const frameWin = iframe.contentWindow;
+      const frameDoc = frameWin?.document || iframe.contentDocument;
+      if (!frameWin || !frameDoc) {
+        cleanup();
+        reject(new Error('Could not initialize print frame.'));
+        return;
+      }
+
+      frameDoc.open();
+      frameDoc.write(html);
+      frameDoc.close();
+
+      let triggered = false;
+      const triggerPrint = () => {
+        if (triggered) return;
+        triggered = true;
+        try {
+          frameWin.focus();
+          frameWin.onafterprint = cleanup;
+          frameWin.print();
+          setTimeout(cleanup, 60000);
+          resolve({ printed: true });
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+
+      const imgs = Array.from(frameDoc.images || []);
+      if (imgs.length === 0) {
+        setTimeout(triggerPrint, 120);
+      } else {
+        let settled = 0;
+        const onImgDone = () => {
+          settled += 1;
+          if (settled >= imgs.length) setTimeout(triggerPrint, 80);
+        };
+        imgs.forEach((img) => {
+          if (img.complete) onImgDone();
+          else {
             img.addEventListener('load', onImgDone, { once: true });
             img.addEventListener('error', onImgDone, { once: true });
           }

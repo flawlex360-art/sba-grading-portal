@@ -159,7 +159,9 @@ export const BECE_AGGREGATE_BANDS = [
 
 export function isBasic9ClassName(className = '') {
   const clean = String(className || '').trim();
-  return /^(?:(?:BS\.?|Basic|J\.?H\.?S\.?)\s*9(?:\b|[A-Z])|J\.?H\.?S\.?\s*3(?:\b|[A-Z]))/i.test(clean);
+  return /^(?:(?:BS\.?|Basic|B\.?|J\.?H\.?S\.?|Class)\s*9(?:\b|[A-Z])|(?:J\.?H\.?S\.?|Form)\s*3(?:\b|[A-Z]))/i.test(
+    clean
+  );
 }
 
 export function isBeceMockProfile(profile) {
@@ -1084,12 +1086,30 @@ export function generateSequentialIndexNumbers(
 }
 
 /**
- * Merges learners from one or more existing Basic 9 SBA class docs (`BS. 9`, `BS. 9A`, `BS. 9B`)
+ * Merges learners from one or more existing WebSBA Basic 9 class docs (`BS. 9`, `BS. 9A`, `JHS 3`, etc.)
  * into the Mock Portal candidate list without wiping existing WAEC index numbers or mock scores.
+ * Copies full learner details: name, normalized gender, date of birth (dob), parent name, parent phone,
+ * studentId, sourceClass, and optional per-mock meta (attendance, conduct, interest).
  */
-export function syncCandidatesFromBs9Rosters(existingCandidates = [], bs9StudentsList = []) {
+export function syncCandidatesFromBs9Rosters(
+  existingCandidates = [],
+  bs9StudentsList = [],
+  { overwriteContacts = false } = {}
+) {
   const existing = Array.isArray(existingCandidates) ? existingCandidates.map((c) => ({ ...c })) : [];
   const incoming = Array.isArray(bs9StudentsList) ? bs9StudentsList : [];
+
+  const normGender = (g) => {
+    const u = String(g || '').trim().toUpperCase();
+    if (u === 'M' || u === 'MALE' || u === 'BOY') return 'M';
+    if (u === 'F' || u === 'FEMALE' || u === 'GIRL') return 'F';
+    return '';
+  };
+
+  const looksLikeValidPhone = (p) => {
+    const digits = String(p || '').replace(/\D/g, '');
+    return digits.length >= 9 && digits.length <= 14;
+  };
 
   const byStudentId = new Map();
   const byNormName = new Map();
@@ -1105,34 +1125,55 @@ export function syncCandidatesFromBs9Rosters(existingCandidates = [], bs9Student
 
   let addedCount = 0;
   let updatedCount = 0;
+  const importedMetaBySn = {};
 
   incoming.forEach((stu) => {
     const cleanName = String(stu?.name || '').trim();
     if (!cleanName) return;
     const norm = cleanName.toUpperCase().replace(/\s+/g, ' ');
+    const inGender = normGender(stu.gender);
+    const inParentName = String(stu.parentName || '').trim();
+    const inParentPhone = String(stu.parentPhone || '').trim();
+    const inDob = String(stu.dateOfBirth || stu.dob || '').trim();
+    const inSourceClass = String(stu.sourceClass || '').trim();
+
     const matched =
       (stu.studentId && byStudentId.get(String(stu.studentId))) ||
       byNormName.get(norm);
 
+    let targetSn;
     if (matched) {
       let changed = false;
-      if (stu.parentName && !matched.parentName) {
-        matched.parentName = String(stu.parentName).trim();
+      if (inParentName && (overwriteContacts || !matched.parentName) && matched.parentName !== inParentName) {
+        matched.parentName = inParentName;
         changed = true;
       }
-      if (stu.parentPhone && !matched.parentPhone) {
-        matched.parentPhone = String(stu.parentPhone).trim();
+      if (
+        inParentPhone &&
+        (overwriteContacts || !matched.parentPhone || (!looksLikeValidPhone(matched.parentPhone) && looksLikeValidPhone(inParentPhone))) &&
+        matched.parentPhone !== inParentPhone
+      ) {
+        matched.parentPhone = inParentPhone;
         changed = true;
       }
-      if (stu.gender && !matched.gender) {
-        matched.gender = String(stu.gender).trim().toUpperCase();
+      if (inDob && (overwriteContacts || !matched.dob) && matched.dob !== inDob) {
+        matched.dob = inDob;
+        changed = true;
+      }
+      if (inGender && (overwriteContacts || !matched.gender) && matched.gender !== inGender) {
+        matched.gender = inGender;
         changed = true;
       }
       if (stu.studentId && !matched.studentId) {
         matched.studentId = String(stu.studentId);
         changed = true;
       }
+      if (inSourceClass && !matched.sourceClass) {
+        matched.sourceClass = inSourceClass;
+        changed = true;
+      }
       if (changed) updatedCount += 1;
+      targetSn = matched.sn;
     } else {
       maxSn += 1;
       const created = {
@@ -1140,15 +1181,26 @@ export function syncCandidatesFromBs9Rosters(existingCandidates = [], bs9Student
         studentId: stu.studentId || '',
         indexNumber: '',
         name: cleanName.toUpperCase(),
-        gender: String(stu.gender || '').trim().toUpperCase(),
-        parentName: String(stu.parentName || '').trim(),
-        parentPhone: String(stu.parentPhone || '').trim(),
-        sourceClass: String(stu.sourceClass || '').trim(),
+        gender: inGender,
+        dob: inDob,
+        parentName: inParentName,
+        parentPhone: inParentPhone,
+        sourceClass: inSourceClass,
       };
       existing.push(created);
       if (created.studentId) byStudentId.set(created.studentId, created);
       byNormName.set(norm, created);
       addedCount += 1;
+      targetSn = created.sn;
+    }
+
+    const attNum = Number(stu.attendance);
+    const metaPatch = {};
+    if (Number.isFinite(attNum) && attNum > 0) metaPatch.attendance = String(attNum);
+    if (stu.conduct && String(stu.conduct).trim()) metaPatch.conduct = String(stu.conduct).trim();
+    if (stu.interest && String(stu.interest).trim()) metaPatch.interest = String(stu.interest).trim();
+    if (Object.keys(metaPatch).length > 0) {
+      importedMetaBySn[targetSn] = metaPatch;
     }
   });
 
@@ -1156,6 +1208,7 @@ export function syncCandidatesFromBs9Rosters(existingCandidates = [], bs9Student
     candidates: existing,
     addedCount,
     updatedCount,
+    importedMetaBySn,
   };
 }
 
