@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, addDoc, query, where } from 'firebase/firestore';
 import { db, createTeacherUser, deleteTeacherAccount } from '../utils/firebase';
-import { Building2, Plus, LogOut, CheckCircle, AlertCircle, Edit, Trash2, Database, ChevronDown, ChevronUp, Key, X, Save, Archive, MessageSquare, Upload, GraduationCap, Lock, Loader2 } from 'lucide-react';
+import { Building2, Plus, LogOut, CheckCircle, AlertCircle, Edit, Trash2, Database, ChevronDown, ChevronUp, Key, X, Save, Archive, MessageSquare, Upload, GraduationCap, Lock, Loader2, Download } from 'lucide-react';
+import { saveAs } from 'file-saver';
 import toast from 'react-hot-toast';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import SchoolCrestImage from './SchoolCrestImage';
@@ -139,6 +140,180 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
   const [pendingYearRollover, setPendingYearRollover] = useState(null); // { inst, nextAcademicYear, promoteLearners, confirmText, acknowledgeNonTerm3 }
   const [rollingOverYear, setRollingOverYear] = useState(false);
   const [togglingMockInstId, setTogglingMockInstId] = useState(null);
+  const [backingUpInstId, setBackingUpInstId] = useState(null);
+  const [backingUpAll, setBackingUpAll] = useState(false);
+
+  const normalizeFirestoreForJson = (value) => {
+    if (value === null || value === undefined) return value;
+    if (typeof value?.toDate === 'function') {
+      try {
+        return value.toDate().toISOString();
+      } catch {
+        return null;
+      }
+    }
+    if (Array.isArray(value)) {
+      return value.map(normalizeFirestoreForJson);
+    }
+    if (typeof value === 'object') {
+      const out = {};
+      Object.entries(value).forEach(([k, v]) => {
+        out[k] = normalizeFirestoreForJson(v);
+      });
+      return out;
+    }
+    return value;
+  };
+
+  const handleDownloadSchoolBackup = async (inst) => {
+    if (!inst?.id || backingUpInstId) return;
+    setBackingUpInstId(inst.id);
+    const toastId = toast.loading(`Preparing full JSON backup for ${inst.schoolName || inst.id}...`);
+    try {
+      const [instSnap, teachersSnap, archivesSnap] = await Promise.all([
+        getDoc(doc(db, 'institutions', inst.id)),
+        getDocs(query(collection(db, 'teachers'), where('institutionId', '==', inst.id))),
+        getDocs(query(collection(db, 'archives'), where('institutionId', '==', inst.id))),
+      ]);
+
+      const freshInst = instSnap.exists()
+        ? { id: instSnap.id, ...normalizeFirestoreForJson(instSnap.data()) }
+        : { id: inst.id, schoolName: inst.schoolName };
+
+      const teachersList = teachersSnap.docs.map((d) => ({
+        uid: d.id,
+        ...normalizeFirestoreForJson(d.data()),
+      }));
+
+      // Include all Form Master class docs AND Basic 9 BECE Mock Coordinator docs
+      const schoolDocCandidates = teachersList.filter(
+        (t) =>
+          t.uid &&
+          !t.isAdmin &&
+          !t.isSeniorSuperUser &&
+          t.role !== 'subject_teacher' &&
+          t.assignedClass !== 'Subject Teacher'
+      );
+
+      const schoolResults = await Promise.allSettled(
+        schoolDocCandidates.map(async (t) => {
+          const sSnap = await getDoc(doc(db, 'schools', t.uid));
+          return sSnap.exists()
+            ? { id: sSnap.id, ...normalizeFirestoreForJson(sSnap.data()) }
+            : null;
+        })
+      );
+
+      const schoolsList = [];
+      const failedSchoolIds = [];
+      schoolResults.forEach((res, idx) => {
+        if (res.status === 'fulfilled' && res.value) {
+          schoolsList.push(res.value);
+        } else if (res.status === 'rejected') {
+          failedSchoolIds.push(schoolDocCandidates[idx]?.uid);
+        }
+      });
+
+      const archivesList = archivesSnap.docs.map((d) => ({
+        id: d.id,
+        ...normalizeFirestoreForJson(d.data()),
+      }));
+
+      const exportedAt = new Date().toISOString();
+      const payload = {
+        schemaVersion: 2,
+        backupScope: 'single_institution',
+        exportedAt,
+        institutionId: inst.id,
+        schoolName: freshInst.schoolName || inst.schoolName || inst.id,
+        counts: {
+          institutions: 1,
+          teachers: teachersList.length,
+          schools: schoolsList.length,
+          archives: archivesList.length,
+        },
+        ...(failedSchoolIds.length > 0 ? { failedSchoolIds } : {}),
+        institutions: [freshInst],
+        teachers: teachersList,
+        schools: schoolsList,
+        archives: archivesList,
+      };
+
+      const safeSlug = String(freshInst.schoolName || inst.id)
+        .replace(/[^a-z0-9]+/gi, '_')
+        .replace(/^_|_$/g, '')
+        .slice(0, 48);
+      const stamp = exportedAt.slice(0, 10);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      saveAs(blob, `WebSBA_Backup_${safeSlug}_${stamp}.json`);
+
+      toast.success(
+        `Backup downloaded (${teachersList.length} staff, ${schoolsList.length} class/mock records, ${archivesList.length} archives). Store securely!`,
+        { id: toastId, duration: 6000 }
+      );
+    } catch (err) {
+      console.error('Full school JSON backup failed:', err);
+      toast.error(err?.message || 'Failed to export school JSON backup.', { id: toastId });
+    } finally {
+      setBackingUpInstId(null);
+    }
+  };
+
+  const handleDownloadAllSchoolsBackup = async () => {
+    if (backingUpAll) return;
+    setBackingUpAll(true);
+    const toastId = toast.loading('Exporting complete multi-school database JSON backup...');
+    try {
+      const [instSnap, teachSnap, schoolSnap, archSnap] = await Promise.all([
+        getDocs(collection(db, 'institutions')),
+        getDocs(collection(db, 'teachers')),
+        getDocs(collection(db, 'schools')),
+        getDocs(collection(db, 'archives')),
+      ]);
+
+      const institutionsList = instSnap.docs.map((d) => ({ id: d.id, ...normalizeFirestoreForJson(d.data()) }));
+      const teachersList = teachSnap.docs.map((d) => ({ uid: d.id, ...normalizeFirestoreForJson(d.data()) }));
+      // Exclude ephemeral 30-day pr_* snapshots so the disaster-recovery backup stays clean
+      const schoolsList = schoolSnap.docs
+        .filter((d) => !d.id.startsWith('pr_') && !d.data()?.isParentReportSnapshot)
+        .map((d) => ({ id: d.id, ...normalizeFirestoreForJson(d.data()) }));
+      const archivesList = archSnap.docs.map((d) => ({ id: d.id, ...normalizeFirestoreForJson(d.data()) }));
+
+      const exportedAt = new Date().toISOString();
+      const payload = {
+        schemaVersion: 2,
+        backupScope: 'all_institutions',
+        exportedAt,
+        counts: {
+          institutions: institutionsList.length,
+          teachers: teachersList.length,
+          schools: schoolsList.length,
+          archives: archivesList.length,
+        },
+        institutions: institutionsList,
+        teachers: teachersList,
+        schools: schoolsList,
+        archives: archivesList,
+      };
+
+      const stamp = exportedAt.slice(0, 10);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      saveAs(blob, `WebSBA_ALL_SCHOOLS_Backup_${stamp}.json`);
+      toast.success(
+        `Full backup downloaded (${institutionsList.length} schools, ${teachersList.length} staff, ${schoolsList.length} class/mock docs, ${archivesList.length} archives). Store securely!`,
+        { id: toastId, duration: 6000 }
+      );
+    } catch (err) {
+      console.error('All-schools JSON backup failed:', err);
+      toast.error(err?.message || 'Failed to export all-schools JSON backup.', { id: toastId });
+    } finally {
+      setBackingUpAll(false);
+    }
+  };
   // Form State
   const [schoolName, setSchoolName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -342,6 +517,7 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         });
 
         const schoolData = {
+          institutionId: instId,
           metadata: {
             schoolName,
             district: "Volta",
@@ -758,10 +934,11 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         return;
       }
 
-      // 6. Update institution to new academic year and reset to Term 1
+      // 6. Update institution to new academic year, reset to Term 1, and clear any previous term locks
       await setDoc(doc(db, "institutions", inst.id), {
         activeTerm: "Term 1",
         academicYear: cleanNextYear,
+        lockedTerms: {},
       }, { merge: true });
 
       setPendingYearRollover(null);
@@ -952,15 +1129,24 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
           />
           <span className="font-bold tracking-tight text-sm uppercase text-violet-600 dark:text-violet-400">Senior Super User Portal</span>
         </div>
-        <div className="flex flex-wrap justify-center sm:justify-end items-center gap-4">
+        <div className="flex flex-wrap justify-center sm:justify-end items-center gap-3">
           <button onClick={toggleTheme} className="p-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors">
             {theme === 'dark' ? '☀️' : '🌙'}
           </button>
-          
-                        <button onClick={handleGenerateVoltaDemo} className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-lg text-xs font-semibold transition-colors">
-              <Database className="w-4 h-4" /> Generate Demo School
-            </button>
-            <button onClick={onLogout} className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500 hover:bg-rose-600 text-white transition-all shadow-sm">
+          <button
+            type="button"
+            disabled={backingUpAll}
+            onClick={handleDownloadAllSchoolsBackup}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
+            title="Download complete JSON backup of all schools, classes, mocks, and archives"
+          >
+            {backingUpAll ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            Backup All (.json)
+          </button>
+          <button onClick={handleGenerateVoltaDemo} className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-lg text-xs font-semibold transition-colors">
+            <Database className="w-4 h-4" /> Generate Demo School
+          </button>
+          <button onClick={onLogout} className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500 hover:bg-rose-600 text-white transition-all shadow-sm">
             <LogOut className="w-3.5 h-3.5" /> Logout
           </button>
         </div>
@@ -1269,6 +1455,22 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
                               <Edit className="w-4 h-4" />
                             </button>
                           )}
+                        <button
+                          type="button"
+                          disabled={backingUpInstId === inst.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDownloadSchoolBackup(inst);
+                          }}
+                          className="p-1.5 text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded-lg transition-colors disabled:opacity-50"
+                          title="Download Full School Backup (.json)"
+                        >
+                          {backingUpInstId === inst.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Download className="w-4 h-4" />
+                          )}
+                        </button>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();

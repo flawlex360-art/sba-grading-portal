@@ -48,6 +48,21 @@ export function isTermSelectable(candidateTerm, activeTerm = 'Term 1') {
 }
 
 /**
+ * Returns true when the Headteacher has locked marks/edits for `termKey` on `institution`.
+ * Supports both boolean (`lockedTerms["Term 1"] === true`) and object (`{ locked: true }`).
+ */
+export function isTermLocked(institution, termKey = 'Term 1') {
+  if (!institution || typeof institution !== 'object') return false;
+  const lockedMap = institution.lockedTerms;
+  if (!lockedMap || typeof lockedMap !== 'object') return false;
+  const normalized = normalizeTermKey(termKey);
+  const entry = lockedMap[normalized] ?? lockedMap[termKey];
+  if (entry === true) return true;
+  if (entry && typeof entry === 'object' && entry.locked === true) return true;
+  return false;
+}
+
+/**
  * Builds canonical ordered term options (`Term 1`, `Term 2`, `Term 3`) with `disabled` flags
  * for any future term that is not active yet, while keeping every term visible in selectors.
  */

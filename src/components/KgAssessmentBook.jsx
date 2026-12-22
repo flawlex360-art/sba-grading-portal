@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Check, ChevronDown, ChevronRight, Lock, Save, Search, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Check, ChevronDown, ChevronRight, Lock, Save, Search, Sparkles, Loader2, CloudOff, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
   KG_LEARNING_AREAS,
@@ -10,6 +10,7 @@ import {
   deriveKgAreaRatingFromIndicators,
 } from '../constants/curriculum';
 import { calculateAgeFromDob } from '../utils/rosterHelpers';
+import { buildGradebookContextSignature, shouldSyncGradesFromStore } from '../utils/gradebookNavigation';
 
 const TONE_BADGE_CLASSES = {
   emerald: {
@@ -46,6 +47,7 @@ export default function KgAssessmentBook({
   teacherSubjects,
   metadata = {},
   isReadOnly = false,
+  readOnlyReason = null,
 }) {
   const areaTabs = useMemo(
     () => (Array.isArray(teacherSubjects) && teacherSubjects.length > 0 ? teacherSubjects : KG_LEARNING_AREAS),
@@ -56,7 +58,26 @@ export default function KgAssessmentBook({
   const [localGrades, setLocalGrades] = useState({});
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedSnMap, setExpandedSnMap] = useState({});
-  const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved'
+  const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'pending' | 'saving' | 'saved' | 'offline' | 'error'
+
+  const localGradesRef = useRef({});
+  const activeTabKeyRef = useRef(activeTab?.key || '');
+  const isDirtyRef = useRef(false);
+  const lastContextSigRef = useRef('');
+  const editVersionRef = useRef(0);
+  const pendingSavesCountRef = useRef(0);
+  const autoSaveTimerRef = useRef(null);
+  const latestPropsRef = useRef({ onSave, isReadOnly });
+
+  activeTabKeyRef.current = activeTab?.key || '';
+  latestPropsRef.current = { onSave, isReadOnly };
+
+  const clearPendingAutoSave = () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (areaTabs.length > 0 && !areaTabs.some((t) => t.key === activeTab?.key)) {
@@ -65,6 +86,24 @@ export default function KgAssessmentBook({
   }, [areaTabs, activeTab]);
 
   useEffect(() => {
+    const contextSig = buildGradebookContextSignature(activeTab?.key, students, isReadOnly);
+    const contextChanged = contextSig !== lastContextSigRef.current;
+
+    if (!shouldSyncGradesFromStore({
+      contextChanged,
+      isDirty: isDirtyRef.current,
+      pendingSavesCount: pendingSavesCountRef.current,
+    })) {
+      return;
+    }
+
+    lastContextSigRef.current = contextSig;
+    if (contextChanged) {
+      clearPendingAutoSave();
+      isDirtyRef.current = false;
+      setSaveStatus('idle');
+    }
+
     const rawArea = gradesStore?.[activeTab?.key] || {};
     const initialized = {};
     students.forEach((student) => {
@@ -79,9 +118,28 @@ export default function KgAssessmentBook({
         note,
       };
     });
+    localGradesRef.current = initialized;
     setLocalGrades(initialized);
-    setSaveStatus('idle');
-  }, [activeTab?.key, gradesStore, students]);
+  }, [activeTab?.key, gradesStore, students, isReadOnly]);
+
+  // Flush any pending unsaved KG edits on unmount + warn before closing browser tab
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if ((isDirtyRef.current || pendingSavesCountRef.current > 0) && !latestPropsRef.current.isReadOnly) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      clearPendingAutoSave();
+      if (isDirtyRef.current && !latestPropsRef.current.isReadOnly && latestPropsRef.current.onSave && activeTabKeyRef.current) {
+        isDirtyRef.current = false;
+        latestPropsRef.current.onSave(activeTabKeyRef.current, localGradesRef.current);
+      }
+    };
+  }, []);
 
   const classLevel = metadata?.classLevel || 'KG 1';
   const areaIndicators = useMemo(
@@ -99,38 +157,85 @@ export default function KgAssessmentBook({
     return students.filter((s) => Boolean(normalizeKgRatingCode(localGrades[s.sn]?.rating))).length;
   }, [students, localGrades]);
 
-  const persistAreaGrades = async (nextState, showToast = false) => {
-    if (isReadOnly || !onSave || !activeTab?.key) return;
+  const persistAreaGrades = async (
+    nextState = localGradesRef.current,
+    showToast = false,
+    targetTabKey = activeTabKeyRef.current,
+    targetTabName = activeTab?.name || 'Observations'
+  ) => {
+    const { onSave: saveHandler, isReadOnly: readOnly } = latestPropsRef.current;
+    if (readOnly || !saveHandler || !targetTabKey) return { ok: false };
+
+    clearPendingAutoSave();
+    const savedVersion = editVersionRef.current;
+    pendingSavesCountRef.current += 1;
     setSaveStatus('saving');
+    let res = { ok: true };
     try {
-      await onSave(activeTab.key, nextState);
-      setSaveStatus('saved');
-      if (showToast) toast.success(`${activeTab.name} observations saved.`);
-      setTimeout(() => setSaveStatus('idle'), 2000);
+      const out = await saveHandler(targetTabKey, nextState);
+      if (out && typeof out === 'object' && out.ok === false) {
+        res = out;
+      }
     } catch (err) {
       console.error('Failed to save KG progress:', err);
-      setSaveStatus('idle');
-      if (showToast) toast.error('Could not save observations. Check connection.');
+      res = { ok: false, error: err };
+    } finally {
+      pendingSavesCountRef.current = Math.max(0, pendingSavesCountRef.current - 1);
+      if (!res.ok) {
+        setSaveStatus(res.offline ? 'offline' : 'error');
+        if (showToast) toast.error(res.offline ? 'Saved offline — will sync when online.' : 'Could not save observations. Check connection.');
+      } else if (editVersionRef.current === savedVersion) {
+        isDirtyRef.current = false;
+        setSaveStatus('saved');
+        if (showToast) toast.success(`${targetTabName} observations saved.`);
+      } else if (isDirtyRef.current && targetTabKey === activeTabKeyRef.current && !latestPropsRef.current.isReadOnly) {
+        setSaveStatus('pending');
+        scheduleKgAutoSave();
+      }
+    }
+    return res;
+  };
+
+  const scheduleKgAutoSave = () => {
+    if (!isDirtyRef.current || latestPropsRef.current.isReadOnly || !latestPropsRef.current.onSave) return;
+    clearPendingAutoSave();
+    setSaveStatus('pending');
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (isDirtyRef.current && !latestPropsRef.current.isReadOnly) {
+        persistAreaGrades(localGradesRef.current, false, activeTabKeyRef.current, activeTab?.name);
+      }
+    }, 1800);
+  };
+
+  const applyLocalUpdate = (nextState, { immediate = false, showToast = false } = {}) => {
+    isDirtyRef.current = true;
+    editVersionRef.current += 1;
+    localGradesRef.current = nextState;
+    setLocalGrades(nextState);
+    if (immediate) {
+      persistAreaGrades(nextState, showToast, activeTabKeyRef.current, activeTab?.name);
+    } else {
+      scheduleKgAutoSave();
     }
   };
 
   const handleSetRating = (sn, code) => {
     if (isReadOnly) return;
-    const current = localGrades[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
+    const current = localGradesRef.current[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
     const nextRating = current.rating === code ? '' : code;
     const nextEntry = {
       ...current,
       mode: 'kg',
       rating: nextRating,
     };
-    const nextState = { ...localGrades, [sn]: nextEntry };
-    setLocalGrades(nextState);
-    persistAreaGrades(nextState, false);
+    const nextState = { ...localGradesRef.current, [sn]: nextEntry };
+    applyLocalUpdate(nextState);
   };
 
   const handleSetIndicatorRating = (sn, indicatorId, code) => {
     if (isReadOnly) return;
-    const current = localGrades[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
+    const current = localGradesRef.current[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
     const nextIndicators = { ...(current.indicators || {}) };
     if (nextIndicators[indicatorId] === code) {
       delete nextIndicators[indicatorId];
@@ -144,39 +249,38 @@ export default function KgAssessmentBook({
       indicators: nextIndicators,
       rating: derivedRating || current.rating || '',
     };
-    const nextState = { ...localGrades, [sn]: nextEntry };
-    setLocalGrades(nextState);
-    persistAreaGrades(nextState, false);
+    const nextState = { ...localGradesRef.current, [sn]: nextEntry };
+    applyLocalUpdate(nextState);
   };
 
   const handleClearIndicators = (sn) => {
     if (isReadOnly) return;
-    const current = localGrades[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
+    const current = localGradesRef.current[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
     const nextState = {
-      ...localGrades,
+      ...localGradesRef.current,
       [sn]: { ...current, mode: 'kg', indicators: {} },
     };
-    setLocalGrades(nextState);
-    persistAreaGrades(nextState, false);
+    applyLocalUpdate(nextState);
   };
 
   const handleNoteChange = (sn, text) => {
     if (isReadOnly) return;
-    const current = localGrades[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
-    setLocalGrades((prev) => ({
-      ...prev,
+    const current = localGradesRef.current[sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
+    const nextState = {
+      ...localGradesRef.current,
       [sn]: { ...current, mode: 'kg', note: text },
-    }));
+    };
+    applyLocalUpdate(nextState);
   };
 
   const handleNoteBlur = () => {
-    if (isReadOnly) return;
-    persistAreaGrades(localGrades, false);
+    if (isReadOnly || !isDirtyRef.current) return;
+    persistAreaGrades(localGradesRef.current, false, activeTabKeyRef.current, activeTab?.name);
   };
 
   const handleBulkFillUnassessed = (targetCode) => {
     if (isReadOnly || !targetCode) return;
-    const nextState = { ...localGrades };
+    const nextState = { ...localGradesRef.current };
     let changed = 0;
     students.forEach((student) => {
       const existing = nextState[student.sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
@@ -189,8 +293,16 @@ export default function KgAssessmentBook({
       toast('All learners already have an observation rating for this area.');
       return;
     }
-    setLocalGrades(nextState);
-    persistAreaGrades(nextState, true);
+    applyLocalUpdate(nextState, { immediate: true, showToast: true });
+  };
+
+  const handleSwitchAreaTab = (tab) => {
+    if (tab.key === activeTab?.key) return;
+    clearPendingAutoSave();
+    if (isDirtyRef.current && !isReadOnly && onSave && activeTabKeyRef.current) {
+      persistAreaGrades(localGradesRef.current, false, activeTabKeyRef.current, activeTab?.name);
+    }
+    setActiveTab(tab);
   };
 
   const toggleExpand = (sn) => {
@@ -207,7 +319,7 @@ export default function KgAssessmentBook({
             <button
               key={tab.key}
               type="button"
-              onClick={() => setActiveTab(tab)}
+              onClick={() => handleSwitchAreaTab(tab)}
               className={`px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
                 isActive
                   ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
@@ -232,8 +344,12 @@ export default function KgAssessmentBook({
                 {classLevel} • NaCCA Observation
               </span>
               {isReadOnly && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300">
-                  <Lock className="w-3 h-3" /> Read-Only Term
+                <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                  readOnlyReason === 'locked'
+                    ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                    : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                }`}>
+                  <Lock className="w-3 h-3" /> {readOnlyReason === 'locked' ? 'Locked by Headteacher' : 'Read-Only Term'}
                 </span>
               )}
             </div>
@@ -265,15 +381,43 @@ export default function KgAssessmentBook({
               </div>
             )}
 
-            {!isReadOnly && (
+            {!isReadOnly && onSave && (
               <button
                 type="button"
-                onClick={() => persistAreaGrades(localGrades, true)}
+                onClick={() => persistAreaGrades(localGradesRef.current, true, activeTabKeyRef.current, activeTab?.name)}
                 disabled={saveStatus === 'saving'}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-60"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-60 ${
+                  saveStatus === 'error'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : saveStatus === 'offline'
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
               >
-                {saveStatus === 'saved' ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                <span>{saveStatus === 'saving' ? 'Saving...' : saveStatus === 'saved' ? 'Saved' : 'Save Progress'}</span>
+                {saveStatus === 'saving' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : saveStatus === 'saved' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : saveStatus === 'offline' ? (
+                  <CloudOff className="w-3.5 h-3.5" />
+                ) : saveStatus === 'error' ? (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {saveStatus === 'saving'
+                    ? 'Saving...'
+                    : saveStatus === 'saved'
+                      ? 'Saved'
+                      : saveStatus === 'pending'
+                        ? 'Unsaved • Save Now'
+                        : saveStatus === 'offline'
+                          ? 'Saved Offline'
+                          : saveStatus === 'error'
+                            ? 'Retry Save'
+                            : 'Save Progress'}
+                </span>
               </button>
             )}
           </div>

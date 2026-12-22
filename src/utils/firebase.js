@@ -7,7 +7,11 @@ import {
   onAuthStateChanged
 } from 'firebase/auth';
 import { 
-  initializeFirestore, 
+  initializeFirestore,
+  getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache,
   doc, 
   getDoc, 
   setDoc, 
@@ -15,14 +19,14 @@ import {
   collection, 
   getDocs,
   query,
-  where,
-  enableIndexedDbPersistence
+  where
 } from 'firebase/firestore';
 
 // Default / fallback Firebase Config
 // Teachers can override this by pasting their configuration in the Settings Dashboard
 const getFirebaseConfig = () => {
-  const localConfig = localStorage.getItem('firebase_config');
+  const localConfig =
+    typeof localStorage !== 'undefined' ? localStorage.getItem('firebase_config') : null;
   if (localConfig) {
     try {
       return JSON.parse(localConfig);
@@ -53,24 +57,46 @@ const isConfigValid = (cfg) => cfg && cfg.apiKey && cfg.projectId;
 
 if (isConfigValid(firebaseConfig)) {
   try {
-    app = initializeApp(firebaseConfig);
+    const existingApps = getApps();
+    app = existingApps.length > 0 ? existingApps[0] : initializeApp(firebaseConfig);
     auth = getAuth(app);
-    db = initializeFirestore(app, {
-      experimentalForceLongPolling: true
-    });
-    
-    // Enable local caching/offline persistence for Firestore
-    enableIndexedDbPersistence(db).catch((err) => {
-      if (err.code === 'failed-precondition') {
-        console.warn("Firestore persistence failed (multiple tabs open)");
-      } else if (err.code === 'unimplemented') {
-        console.warn("Firestore persistence is not supported by this browser");
+    try {
+      db = initializeFirestore(app, {
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } catch (persistErr) {
+      // Fallback for private/restricted storage or HMR re-init
+      try {
+        db = initializeFirestore(app, {
+          experimentalForceLongPolling: true,
+          localCache: memoryLocalCache(),
+        });
+      } catch {
+        db = getFirestore(app);
       }
-    });
+      console.warn('Firestore multi-tab IndexedDB cache unavailable, using fallback cache:', persistErr?.message || persistErr);
+    }
   } catch (e) {
     console.error("Error initializing primary Firebase app:", e);
   }
 }
+
+/**
+ * Returns the currently signed-in user's Firebase Auth ID token, or empty string when signed out.
+ * Used to authenticate server endpoints (`/api/send-sms`, `/api/manage-auth-user`).
+ */
+export const getAuthIdToken = async (forceRefresh = false) => {
+  const activeUser = auth?.currentUser;
+  if (!activeUser || typeof activeUser.getIdToken !== 'function') return '';
+  try {
+    return await activeUser.getIdToken(forceRefresh);
+  } catch {
+    return '';
+  }
+};
 
 /**
  * Calls the server-side Firebase Admin Auth endpoint (`/api/manage-auth-user`) using the
@@ -166,12 +192,17 @@ export const createTeacherUser = async (email, password, options = {}) => {
     // Same-password orphan reclaim fallback when Admin SDK env var isn't set yet
     if (e.code === 'auth/email-already-in-use' && db) {
       try {
-        const [tSnap, iSnap] = await Promise.all([
-          getDocs(query(collection(db, "teachers"), where("email", "==", cleanEmail))),
-          getDocs(query(collection(db, "institutions"), where("adminEmail", "==", cleanEmail)))
-        ]);
+        const instId = String(options?.institutionId || '').trim();
+        const teacherQuery = instId
+          ? query(
+              collection(db, "teachers"),
+              where("institutionId", "==", instId),
+              where("email", "==", cleanEmail)
+            )
+          : query(collection(db, "teachers"), where("email", "==", cleanEmail));
+        const tSnap = await getDocs(teacherQuery).catch(() => ({ empty: true }));
 
-        if (tSnap.empty && iSnap.empty) {
+        if (tSnap.empty) {
           const reclaimedCred = await signInWithEmailAndPassword(tempAuth, cleanEmail, password);
           const reclaimedUid = reclaimedCred.user.uid;
           await signOut(tempAuth);
@@ -186,6 +217,10 @@ export const createTeacherUser = async (email, password, options = {}) => {
           throw new Error(
             "This email already exists in Firebase Auth with a different password (Admin SDK not configured on server). Enter its previous password or configure FIREBASE_SERVICE_ACCOUNT_JSON in Vercel."
           );
+        }
+        // If Firestore rules blocked the fallback check, surface the original email-already-in-use error cleanly
+        if (reclaimErr?.code === 'permission-denied') {
+          throw e;
         }
         throw reclaimErr;
       }

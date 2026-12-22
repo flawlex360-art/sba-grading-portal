@@ -4,9 +4,11 @@ import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBa
 import { 
   UserPlus, Users, LogOut, Shield, CheckCircle, AlertCircle, Sparkles, 
   Sun, Moon, Pencil, Check, X, Trash2, Server, CloudUpload, RefreshCw, Eye, EyeOff, FastForward,
-  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar, GraduationCap
+  LayoutDashboard, FileSpreadsheet, Archive, Printer, Settings, BookOpen, MessageSquare, Package, Calendar, GraduationCap,
+  Lock, Unlock, CheckCircle2, ClipboardCheck
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { NetworkSyncBanner, PwaInstallButton } from './NetworkSyncBanner';
 import ConsolidatedView from './ConsolidatedView';
 import ReportEditor from './ReportEditor';
 import TrendAnalysis from './TrendAnalysis';
@@ -46,8 +48,10 @@ import {
   normalizeTermKey,
   termKeyToMetadataWord,
   isTermSelectable,
+  isTermLocked,
   getOrderedTermOptions,
 } from '../utils/rolloverHelpers';
+import { computeSchoolTermReadiness } from '../utils/readinessHelpers';
 import {
   buildTeacherSubjectInfo,
   buildClassTermMetadata,
@@ -93,6 +97,37 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
     setInstitution((prev) => (prev ? { ...prev, smsPackage: updatedPkg } : prev));
     if (typeof onInstitutionUpdate === 'function') {
       onInstitutionUpdate((prev) => (prev ? { ...prev, smsPackage: updatedPkg } : prev));
+    }
+  };
+
+  const handleToggleTermLock = async (termKey) => {
+    if (!institution?.id) return false;
+    const normalized = normalizeTermKey(termKey || institution?.activeTerm || 'Term 1');
+    const currentlyLocked = isTermLocked(institution, normalized);
+    const nextLocked = !currentlyLocked;
+    const nextLockedTerms = {
+      ...(institution.lockedTerms && typeof institution.lockedTerms === 'object' ? institution.lockedTerms : {}),
+      [normalized]: nextLocked,
+    };
+
+    try {
+      await setDoc(
+        doc(db, "institutions", institution.id),
+        { lockedTerms: nextLockedTerms },
+        { merge: true }
+      );
+      handlePackageSaved({ lockedTerms: nextLockedTerms });
+      toast.success(
+        nextLocked
+          ? `${normalized} locked — teachers can no longer alter marks, rosters, or reports until unlocked.`
+          : `${normalized} unlocked — teachers can now make edits again.`,
+        { duration: 4000 }
+      );
+      return true;
+    } catch (err) {
+      console.error("Failed to toggle term lock:", err);
+      toast.error("Could not update term lock status. Please check your connection.");
+      return false;
     }
   };
 
@@ -334,6 +369,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2.5 w-full sm:w-auto">
+            <PwaInstallButton compact />
             <button
               onClick={toggleTheme}
               className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
@@ -350,6 +386,8 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
             </button>
           </div>
         </header>
+
+        <NetworkSyncBanner />
 
         {/* Admin Tabs */}
         {(() => {
@@ -401,6 +439,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               fetching={teachersLoading}
               institution={institution}
               onSaveTermDefaults={handleSaveSchoolTermDefaults}
+              onToggleTermLock={handleToggleTermLock}
               onOpenSubjectManagement={(teacher) => {
                 setEditingSubjectTeacherId(teacher.uid);
                 setAdminTab('subjects');
@@ -421,7 +460,9 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           {effectiveAdminTab === 'overview' && (
             <AdminOverviewTab
               teachers={sbaFormMasters}
+              allTeachers={sbaTeachers}
               institution={institution}
+              onToggleTermLock={handleToggleTermLock}
             />
           )}
           {effectiveAdminTab === 'reports' && (
@@ -498,7 +539,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
 }
 
 
-function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onOpenSubjectManagement }) {
+function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onToggleTermLock, onOpenSubjectManagement }) {
   const disabledSubjectKeys = getInstitutionDisabledSubjectKeys(institution);
   const buildSnapshotFromInstitution = (inst) => {
     const instDays = Number(inst?.timesOpen);
@@ -712,6 +753,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
     const isPrimary = resolvedLevel === SCHOOL_LEVELS.PRIMARY;
 
     return {
+      institutionId: institution?.id || '',
       metadata: {
         schoolName: sName,
         district: dist,
@@ -973,11 +1015,12 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                   }
                 }
 
-                // Step 2: Delete Firestore teacher profile (MUST succeed)
-                await deleteDoc(doc(db, "teachers", targetUid));
-                
-                // Step 3: Delete Firestore school grade sheet
+                // Step 2: Delete Firestore school grade sheet BEFORE deleting teacher profile
+                // so tenant security rules can verify institution ownership cleanly
                 await deleteDoc(doc(db, "schools", targetUid)).catch(() => {});
+
+                // Step 3: Delete Firestore teacher profile (MUST succeed)
+                await deleteDoc(doc(db, "teachers", targetUid));
 
                 // Step 4: Clean up any subject allocations on other teachers pointing to this deleted classUid
                 const affectedTeachers = teachers.filter(other => other.uid !== targetUid && other.classAllocations?.[targetUid]);
@@ -1210,6 +1253,47 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
               />
             </div>
           </div>
+
+          {/* Headteacher Term Marks Lock Control */}
+          {typeof onToggleTermLock === 'function' && (() => {
+            const curTerm = institution?.activeTerm || 'Term 1';
+            const locked = isTermLocked(institution, curTerm);
+            return (
+              <div className={`mt-4 pt-3.5 border-t border-zinc-200 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg ${locked ? 'bg-rose-50/70 dark:bg-rose-950/20 p-3 -mx-1 border border-rose-200 dark:border-rose-900/60' : ''}`}>
+                <div className="flex items-start gap-2.5">
+                  {locked ? (
+                    <Lock className="w-4 h-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
+                  ) : (
+                    <Unlock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                  )}
+                  <div>
+                    <div className="text-xs font-bold text-zinc-900 dark:text-white flex items-center gap-2">
+                      <span>{curTerm} Marks Lock</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${locked ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'}`}>
+                        {locked ? 'Locked' : 'Open for Entry'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      {locked
+                        ? `Teachers cannot edit ${curTerm} scores, rosters, or report remarks. Printing, PDFs, and parent SMS stay enabled.`
+                        : `Lock ${curTerm} once report cards are ready so no marks can be accidentally altered later.`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleTermLock(curTerm)}
+                  className={`shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all shadow-sm ${
+                    locked
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-rose-600 hover:bg-rose-700 text-white'
+                  }`}
+                >
+                  {locked ? <><Unlock className="w-3.5 h-3.5" /> Unlock {curTerm}</> : <><Lock className="w-3.5 h-3.5" /> Lock {curTerm} Marks</>}
+                </button>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -2067,6 +2151,7 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
 
       // 3. Save target teacher document (use batch.update for existing teachers so unticked classAllocations keys are cleanly replaced)
       if (mode === 'new') {
+        const existingSchoolSnap = await getDoc(doc(db, "schools", targetUid)).catch(() => null);
         batch.set(doc(db, "teachers", targetUid), {
           name: targetName,
           email: newEmail.trim().toLowerCase(),
@@ -2079,8 +2164,10 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
           classAllocations: builtAllocations,
           allocationKeys: builtKeys
         });
-        // If reclaiming an email that was previously a Class Teacher before being deleted, remove any leftover blank school doc
-        batch.delete(doc(db, "schools", targetUid));
+        // Only remove leftover blank school doc if one actually exists (e.g. reclaimed deleted Class Teacher UID)
+        if (existingSchoolSnap?.exists()) {
+          batch.delete(doc(db, "schools", targetUid));
+        }
       } else {
         const existingT = teachers.find(t => t.uid === selectedTeacherUid);
         const isDedicated = teacherRoleType === 'subject_teacher';
@@ -2940,12 +3027,18 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
   );
 }
 
-function AdminOverviewTab({ teachers, institution }) {
+function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTermLock }) {
   const [classData, setClassData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [selectedClass, setSelectedClass] = useState(null);
   const [viewMode, setViewMode] = useState('positions'); // 'trends' or 'positions'
   const [selectedTerm, setSelectedTerm] = useState(institution?.activeTerm || 'Term 1');
+  const [readinessTerm, setReadinessTerm] = useState(institution?.activeTerm || 'Term 1');
+
+  useEffect(() => {
+    setReadinessTerm(institution?.activeTerm || 'Term 1');
+  }, [institution?.activeTerm]);
 
   useEffect(() => {
     async function loadData() {
@@ -2973,7 +3066,7 @@ function AdminOverviewTab({ teachers, institution }) {
     }
     if (teachers.length > 0) loadData();
     else setLoading(false);
-  }, [teachers, institution?.activeTerm]);
+  }, [teachers, institution?.activeTerm, refreshTick]);
 
   // Real-time listener on the currently opened class so updates by teachers automatically
   // refresh the Headteacher's Class Overview and Termly Record Pack PDF/Print.
@@ -3126,33 +3219,236 @@ function AdminOverviewTab({ teachers, institution }) {
     );
   }
 
+  const readiness = computeSchoolTermReadiness({
+    classesData: classData,
+    allTeachers,
+    institution,
+    termKey: readinessTerm,
+  });
+  const activeSchoolTerm = institution?.activeTerm || 'Term 1';
+  const isReadinessTermLocked = isTermLocked(institution, readiness.termKey);
+  const readinessTermOptions = getOrderedTermOptions(null, activeSchoolTerm);
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 animate-fade-in">
-      {classData.map(c => (
-        <div 
-          key={c.uid}
-          onClick={() => {
-            setSelectedTerm(institution?.activeTerm || c.schoolData?.activeTerm || 'Term 1');
-            setSelectedClass(c);
-          }}
-          className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 rounded-xl hover:border-emerald-ink/30 cursor-pointer transition-all hover:shadow-lg dark:hover:shadow-emerald-ink/5 group"
-        >
-          <div className="flex justify-between items-start mb-3">
-            <div>
-              <h3 className="text-sm font-bold text-zinc-900 dark:text-white group-hover:text-emerald-ink dark:group-hover:text-emerald-400 transition-colors">{c.assignedClass}</h3>
-              <p className="text-[11px] text-zinc-500 font-medium">{c.name}</p>
+    <div className="space-y-6 animate-fade-in">
+      {/* Term Readiness & Lock Control Center */}
+      <div className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 rounded-xl space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
+              <ClipboardCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
             </div>
-            <span className="bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 px-2 py-1 rounded text-[10px] font-bold border border-zinc-200 dark:border-zinc-800">
-              {c.students.length} Learners
-            </span>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm sm:text-base font-extrabold text-zinc-900 dark:text-white tracking-tight">
+                  Term Readiness &amp; Subject Completion Tracker
+                </h2>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  readiness.overallSubjectPct === 100 && readiness.totalClasses > 0 && readiness.noRosterClasses === 0
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}>
+                  {readiness.overallSubjectPct}% Subjects Entered
+                </span>
+                {isReadinessTermLocked && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                    <Lock className="w-3 h-3" /> {readiness.termKey} Locked
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                {readiness.readyClasses}/{readiness.totalClasses} classes fully complete • {readiness.totalSubjectsEntered}/{readiness.totalSubjectsExpected} class-subjects entered for <strong>{readiness.termKey}</strong>. Click any class card below to inspect or print its Termly Record Pack.
+              </p>
+            </div>
           </div>
-          <div className="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">Level</div>
-          <div className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">{c.level || 'JHS'}</div>
+
+          <div className="flex items-center flex-wrap gap-2">
+            <select
+              value={readinessTerm}
+              onChange={(e) => {
+                if (!isTermSelectable(e.target.value, activeSchoolTerm)) return;
+                setReadinessTerm(e.target.value);
+              }}
+              className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-bold rounded-lg px-2.5 py-2 outline-none"
+            >
+              {readinessTermOptions.map((opt) => (
+                <option key={opt.key} value={opt.key} disabled={opt.disabled}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setRefreshTick((n) => n + 1)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
+              title="Refresh live mark completion counts"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
+
+            {typeof onToggleTermLock === 'function' && (
+              <button
+                type="button"
+                onClick={() => onToggleTermLock(readiness.termKey)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold text-white shadow-sm transition-colors ${
+                  isReadinessTermLocked
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                }`}
+              >
+                {isReadinessTermLocked ? (
+                  <>
+                    <Unlock className="w-3.5 h-3.5" />
+                    Unlock {readiness.termKey}
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    Lock {readiness.termKey} Marks
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
-      ))}
-      {classData.length === 0 && !loading && (
-        <div className="col-span-full text-center p-8 text-zinc-500">No classes available.</div>
-      )}
+
+        {/* School-wide Progress Bar */}
+        <div className="space-y-1.5">
+          <div className="w-full h-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-full overflow-hidden border border-zinc-200/70 dark:border-zinc-800">
+            <div
+              className={`h-full transition-all duration-500 rounded-full ${
+                readiness.overallSubjectPct === 100
+                  ? 'bg-emerald-500'
+                  : readiness.overallSubjectPct >= 60
+                    ? 'bg-sky-500'
+                    : 'bg-amber-500'
+              }`}
+              style={{ width: `${Math.min(100, Math.max(0, readiness.overallSubjectPct))}%` }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+            <span className="text-emerald-700 dark:text-emerald-400">● {readiness.readyClasses} Ready</span>
+            <span className="text-amber-700 dark:text-amber-400">● {readiness.inProgressClasses} In Progress</span>
+            {readiness.notStartedClasses > 0 && (
+              <span className="text-rose-700 dark:text-rose-400">● {readiness.notStartedClasses} Not Started</span>
+            )}
+            {readiness.noRosterClasses > 0 && (
+              <span className="text-zinc-500">● {readiness.noRosterClasses} No Roster Yet</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Per-Class Readiness & Overview Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        {readiness.classes.map((rc) => {
+          const c = rc.rawClass;
+          const badgeStyles =
+            rc.status === 'ready'
+              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+              : rc.status === 'no_roster'
+                ? 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800'
+                : rc.status === 'not_started'
+                  ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                  : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800';
+          const badgeLabel =
+            rc.status === 'ready'
+              ? `${rc.enteredSubjectsCount}/${rc.totalSubjectsCount} Ready`
+              : rc.status === 'no_roster'
+                ? 'No Roster'
+                : `${rc.enteredSubjectsCount}/${rc.totalSubjectsCount} Entered`;
+
+          return (
+            <div
+              key={rc.uid}
+              onClick={() => {
+                setSelectedTerm(readiness.termKey);
+                setSelectedClass(c);
+              }}
+              className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 rounded-xl hover:border-emerald-ink/40 cursor-pointer transition-all hover:shadow-lg dark:hover:shadow-emerald-ink/5 group flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-3">
+                <div className="flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-zinc-900 dark:text-white group-hover:text-emerald-ink dark:group-hover:text-emerald-400 transition-colors truncate">
+                      {rc.assignedClass}
+                    </h3>
+                    <p className="text-[11px] text-zinc-500 font-medium truncate">
+                      {rc.teacherName} • {rc.level}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeStyles}`}>
+                    {badgeLabel}
+                  </span>
+                </div>
+
+                {/* Progress bar */}
+                {rc.status !== 'no_roster' && (
+                  <div className="w-full h-1.5 bg-zinc-100 dark:bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        rc.status === 'ready'
+                          ? 'bg-emerald-500'
+                          : rc.status === 'not_started'
+                            ? 'bg-rose-400'
+                            : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${rc.completionPct}%` }}
+                    />
+                  </div>
+                )}
+
+                {/* Missing or Partial subjects breakdown */}
+                {rc.status === 'no_roster' ? (
+                  <p className="text-[11px] text-zinc-400 italic">
+                    No learners added for {readiness.termKey} yet.
+                  </p>
+                ) : rc.missingSubjects.length === 0 && rc.partialSubjects.length === 0 ? (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    All {rc.totalSubjectsCount} subjects entered for all {rc.studentCount} learners.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {rc.missingSubjects.length > 0 && (
+                      <div className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                        <span className="font-bold">Missing ({rc.missingSubjects.length}): </span>
+                        {rc.missingSubjects
+                          .slice(0, 4)
+                          .map((s) => (s.subjectTeacherName ? `${s.name} (${s.subjectTeacherName})` : s.name))
+                          .join(', ')}
+                        {rc.missingSubjects.length > 4 ? ` +${rc.missingSubjects.length - 4} more` : ''}
+                      </div>
+                    )}
+                    {rc.partialSubjects.length > 0 && (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug">
+                        <span className="font-bold">Partial ({rc.partialSubjects.length}): </span>
+                        {rc.partialSubjects
+                          .slice(0, 3)
+                          .map((s) => `${s.name} (${s.learnersEntered}/${s.studentCount})`)
+                          .join(', ')}
+                        {rc.partialSubjects.length > 3 ? ` +${rc.partialSubjects.length - 3} more` : ''}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
+                <span className="font-semibold">{rc.studentCount} Learner{rc.studentCount === 1 ? '' : 's'}</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform">
+                  Open Overview →
+                </span>
+              </div>
+            </div>
+          );
+        })}
+        {readiness.classes.length === 0 && !loading && (
+          <div className="col-span-full text-center p-8 text-zinc-500">No classes available.</div>
+        )}
+      </div>
     </div>
   );
 }

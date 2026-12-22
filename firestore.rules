@@ -5,40 +5,301 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function callerEmailLower() {
+      return isAuthenticated() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function hasCallerProfile() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+    }
+
     function callerProfile() {
       return get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data;
     }
 
-    function isAdmin() {
+    function isSeniorSuperUser() {
       return isAuthenticated() && (
-        request.auth.token.email == 'admin@school.com' ||
-        callerProfile().isAdmin == true
+        callerEmailLower() == 'system@flawlex.com' ||
+        (hasCallerProfile() && callerProfile().isSeniorSuperUser == true)
       );
     }
 
-    // Institutions (Multi-school registry & login portal selector)
+    function callerInstitutionId() {
+      return hasCallerProfile() && callerProfile().institutionId is string
+        ? callerProfile().institutionId
+        : '';
+    }
+
+    function isSameInstitution(instId) {
+      return isAuthenticated() &&
+        instId is string &&
+        instId.size() > 0 &&
+        callerInstitutionId() == instId;
+    }
+
+    function isInstitutionAdmin(instId) {
+      return isSeniorSuperUser() || (
+        isAuthenticated() &&
+        instId is string &&
+        instId.size() > 0 && (
+          (hasCallerProfile() && callerProfile().isAdmin == true && callerProfile().institutionId == instId) ||
+          (
+            exists(/databases/$(database)/documents/institutions/$(instId)) &&
+            get(/databases/$(database)/documents/institutions/$(instId)).data.adminEmail is string &&
+            get(/databases/$(database)/documents/institutions/$(instId)).data.adminEmail.lower() == callerEmailLower()
+          )
+        )
+      );
+    }
+
+    function isNotSubjectTeacher() {
+      return hasCallerProfile() && callerProfile().role != 'subject_teacher';
+    }
+
+    function isBasic9MockUserFor(instId) {
+      return isSameInstitution(instId) && (
+        callerProfile().role == 'bece_mock_coordinator' ||
+        callerProfile().portalType == 'bece_mock' ||
+        (
+          callerProfile().assignedClass is string &&
+          callerProfile().assignedClass.matches('(?i).*(basic\\s*9|bs\\.?\\s*9|jhs\\s*3|b\\s*9).*')
+        )
+      );
+    }
+
+    function isAllocatedToClass(schoolId) {
+      return hasCallerProfile() &&
+        callerProfile().classAllocations is map &&
+        schoolId in callerProfile().classAllocations;
+    }
+
+    function isParentReportDocId(docId) {
+      return docId.matches('^pr_[a-z0-9]{6,24}$');
+    }
+
+    function resolveSchoolDocInstitutionId(schoolId) {
+      return resource != null && resource.data.institutionId is string && resource.data.institutionId.size() > 0
+        ? resource.data.institutionId
+        : (
+            exists(/databases/$(database)/documents/teachers/$(schoolId)) &&
+            get(/databases/$(database)/documents/teachers/$(schoolId)).data.institutionId is string
+              ? get(/databases/$(database)/documents/teachers/$(schoolId)).data.institutionId
+              : ''
+          );
+    }
+
+    function isSafeSmsPackageDeduction() {
+      let oldPkg = resource.data.smsPackage;
+      let newPkg = request.resource.data.smsPackage;
+      return newPkg is map && (
+        !(oldPkg is map) || (
+          newPkg.creditsAllocated == oldPkg.creditsAllocated &&
+          newPkg.enforceQuota == oldPkg.enforceQuota &&
+          newPkg.creditsUsed >= oldPkg.creditsUsed
+        )
+      );
+    }
+
+    function isValidSmsUsageOnlyUpdate() {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      return changedKeys.hasOnly(['smsPackage']) && isSafeSmsPackageDeduction();
+    }
+
+    function isValidHeadteacherInstitutionUpdate() {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      return !changedKeys.hasAny([
+        'adminEmail',
+        'smsConfig',
+        'beceMockEnabled',
+        'isSuspended',
+        'createdDate'
+      ]) && (
+        !changedKeys.hasAny(['smsPackage']) || isSafeSmsPackageDeduction()
+      );
+    }
+
+    // Institutions (Multi-school registry & settings — strictly tenant-scoped)
     match /institutions/{instId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
+      allow get: if isSeniorSuperUser() ||
+        isSameInstitution(instId) ||
+        (
+          isAuthenticated() &&
+          resource != null &&
+          resource.data.adminEmail is string &&
+          resource.data.adminEmail.lower() == callerEmailLower()
+        );
+      allow list: if isSeniorSuperUser() || (
+        isAuthenticated() &&
+        request.auth.token.email != null &&
+        resource.data.adminEmail == request.auth.token.email
+      );
+      allow create, delete: if isSeniorSuperUser();
+      allow update: if isSeniorSuperUser() ||
+        (isInstitutionAdmin(instId) && isValidHeadteacherInstitutionUpdate()) ||
+        (isSameInstitution(instId) && isNotSubjectTeacher() && isValidSmsUsageOnlyUpdate());
     }
 
-    // Teacher & Admin Accounts (includes JHS classAllocations)
+    // Teacher & Admin Accounts (tenant-scoped; prevents privilege escalation)
     match /teachers/{teacherId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
+      allow get: if isSeniorSuperUser() ||
+        (isAuthenticated() && request.auth.uid == teacherId) ||
+        (resource != null && isSameInstitution(resource.data.institutionId));
+      allow list: if isSeniorSuperUser() ||
+        (isAuthenticated() && resource.data.institutionId == callerInstitutionId() && callerInstitutionId().size() > 0);
+      allow create: if isSeniorSuperUser() || (
+        isInstitutionAdmin(request.resource.data.institutionId) &&
+        request.resource.data.isSeniorSuperUser != true &&
+        request.resource.data.isAdmin != true
+      );
+      allow update: if isSeniorSuperUser() || (
+        resource != null &&
+        isInstitutionAdmin(resource.data.institutionId) &&
+        request.resource.data.institutionId == resource.data.institutionId &&
+        resource.data.isSeniorSuperUser != true &&
+        request.resource.data.isSeniorSuperUser != true &&
+        (resource.data.isAdmin != true || teacherId == request.auth.uid) &&
+        (request.resource.data.isAdmin == resource.data.isAdmin || (resource.data.isAdmin != true && request.resource.data.isAdmin != true))
+      ) || (
+        isAuthenticated() &&
+        request.auth.uid == teacherId &&
+        resource != null &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'authPass', 'institutionId']) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['institutionId']) ||
+          !(resource.data.institutionId is string) ||
+          resource.data.institutionId.size() == 0 ||
+          request.resource.data.institutionId == resource.data.institutionId
+        )
+      );
+      allow delete: if isSeniorSuperUser() || (
+        resource != null &&
+        isInstitutionAdmin(resource.data.institutionId) &&
+        resource.data.isSeniorSuperUser != true &&
+        resource.data.isAdmin != true
+      );
     }
 
-    // School Class Documents (metadata, terms, students, grades, gradeMeta, rosterVersion)
+    // Dedicated Parent SMS Report Snapshots (30-day TTL-ready; public GET by unguessable token only)
+    match /parentReports/{reportId} {
+      allow get: if isParentReportDocId(reportId) &&
+        (resource == null || resource.data.isParentReportSnapshot == true);
+      allow list: if isSeniorSuperUser();
+      allow create: if isSeniorSuperUser() || (
+        isParentReportDocId(reportId) &&
+        isNotSubjectTeacher() &&
+        request.resource.data.isParentReportSnapshot == true &&
+        (
+          isSameInstitution(request.resource.data.institutionId) ||
+          isSameInstitution(request.resource.data.schoolId)
+        )
+      );
+      allow update: if isSeniorSuperUser();
+      allow delete: if isSeniorSuperUser() || (
+        isParentReportDocId(reportId) &&
+        isNotSubjectTeacher() &&
+        (
+          resource == null ||
+          isSameInstitution(resource.data.institutionId) ||
+          isSameInstitution(resource.data.schoolId)
+        )
+      );
+    }
+
+    // School Class Documents, BECE Mock Docs, and Legacy pr_* Parent Report Snapshots
     match /schools/{schoolId} {
-      allow read: if true;
-      // Class owners, allocated JHS subject teachers, and admins can write
-      allow write: if isAuthenticated();
+      allow list: if isSeniorSuperUser();
+
+      allow get: if isParentReportDocId(schoolId)
+        ? (resource == null || resource.data.isParentReportSnapshot == true)
+        : (
+            isSeniorSuperUser() ||
+            (isAuthenticated() && request.auth.uid == schoolId) ||
+            isInstitutionAdmin(resolveSchoolDocInstitutionId(schoolId)) ||
+            (
+              isSameInstitution(resolveSchoolDocInstitutionId(schoolId)) && (
+                isAllocatedToClass(schoolId) ||
+                isBasic9MockUserFor(resolveSchoolDocInstitutionId(schoolId))
+              )
+            )
+          );
+
+      allow create: if isParentReportDocId(schoolId)
+        ? (
+            isSeniorSuperUser() || (
+              isNotSubjectTeacher() &&
+              request.resource.data.isParentReportSnapshot == true &&
+              (
+                isSameInstitution(request.resource.data.institutionId) ||
+                isSameInstitution(request.resource.data.schoolId)
+              )
+            )
+          )
+        : (
+            isSeniorSuperUser() ||
+            isInstitutionAdmin(request.resource.data.institutionId) ||
+            (
+              isAuthenticated() &&
+              request.auth.uid == schoolId &&
+              isNotSubjectTeacher() &&
+              (
+                !(request.resource.data.institutionId is string) ||
+                request.resource.data.institutionId.size() == 0 ||
+                isSameInstitution(request.resource.data.institutionId)
+              )
+            ) ||
+            (
+              request.resource.data.portalType == 'bece_mock' &&
+              isBasic9MockUserFor(request.resource.data.institutionId)
+            )
+          );
+
+      allow update: if isParentReportDocId(schoolId)
+        ? isSeniorSuperUser()
+        : (
+            isSeniorSuperUser() ||
+            isInstitutionAdmin(resolveSchoolDocInstitutionId(schoolId)) ||
+            (isAuthenticated() && request.auth.uid == schoolId && isNotSubjectTeacher()) ||
+            (
+              isSameInstitution(resolveSchoolDocInstitutionId(schoolId)) &&
+              isAllocatedToClass(schoolId)
+            ) ||
+            (
+              resource != null &&
+              resource.data.portalType == 'bece_mock' &&
+              isBasic9MockUserFor(resolveSchoolDocInstitutionId(schoolId))
+            )
+          );
+
+      allow delete: if isParentReportDocId(schoolId)
+        ? (
+            isSeniorSuperUser() || (
+              isNotSubjectTeacher() && (
+                resource == null ||
+                isSameInstitution(resource.data.institutionId) ||
+                isSameInstitution(resource.data.schoolId)
+              )
+            )
+          )
+        : (
+            isSeniorSuperUser() ||
+            isInstitutionAdmin(resolveSchoolDocInstitutionId(schoolId))
+          );
     }
 
-    // Academic Year Rollover & Graduation Archives
+    // Academic Year Rollover, Term & Graduation Archives (tenant-scoped)
     match /archives/{archiveId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow get: if isSeniorSuperUser() ||
+        (resource != null && isSameInstitution(resource.data.institutionId));
+      allow list: if isSeniorSuperUser() ||
+        (isAuthenticated() && resource.data.institutionId == callerInstitutionId() && callerInstitutionId().size() > 0);
+      allow create: if isSeniorSuperUser() || (
+        isSameInstitution(request.resource.data.institutionId) &&
+        (isInstitutionAdmin(request.resource.data.institutionId) || isNotSubjectTeacher())
+      );
+      allow update, delete: if isSeniorSuperUser();
     }
   }
 }

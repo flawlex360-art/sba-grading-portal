@@ -53,6 +53,7 @@ export default function ReportEditor({
   teacherSubjects, 
   viewingTerm, 
   isReadOnly,
+  readOnlyReason = null,
   isSubjectTeacherView = false,
   institution,
   termData
@@ -185,7 +186,7 @@ export default function ReportEditor({
   };
 
   const saveFormDirect = async (updatedFields = {}) => {
-    if (!selectedStudent) return;
+    if (!selectedStudent || isReadOnly) return;
     
     const maxAttendance = metadata.timesOpen || DEFAULT_TIMES_OPEN;
     
@@ -548,6 +549,19 @@ export default function ReportEditor({
             </div>
           </div>
         
+          {/* Locked / Archived notice when editing is disabled */}
+          {selectedStudent && isReadOnly && !isSubjectTeacherView && (
+            <div className={`glass-card p-4 border text-xs font-semibold ${
+              readOnlyReason === 'locked'
+                ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+                : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200'
+            }`}>
+              {readOnlyReason === 'locked'
+                ? 'This term is locked by the Headteacher. You can still preview, print, and download official report cards.'
+                : 'This is a completed/archived term (read-only). You can still preview, print, and download official report cards.'}
+            </div>
+          )}
+
           {/* Direct Input Card */}
           {selectedStudent && !isReadOnly && (
             <div className="glass-card p-6 space-y-4">

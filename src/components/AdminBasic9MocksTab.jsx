@@ -27,7 +27,7 @@ import {
   createTeacherUser,
   db,
   deleteTeacherAccount,
-  updateTeacherPassword,
+  resetTeacherPassword,
 } from '../utils/firebase';
 import {
   BECE_MOCK_PORTAL_TYPE,
@@ -161,7 +161,15 @@ export default function AdminBasic9MocksTab({
     }
     setResetting(true);
     try {
-      await updateTeacherPassword(mockAccount.uid, newPass, mockAccount.email);
+      await resetTeacherPassword(
+        mockAccount.uid,
+        newPass,
+        institution?.id || '',
+        {
+          email: mockAccount.email || '',
+          oldPassword: mockAccount.authPass || '',
+        }
+      );
       await updateDoc(doc(db, 'teachers', mockAccount.uid), { authPass: newPass });
       toast.success('Basic 9 Mock login password updated!');
       setNewPass('');
@@ -186,9 +194,13 @@ export default function AdminBasic9MocksTab({
     }
     setDeleting(true);
     try {
-      await deleteTeacherAccount(mockAccount.uid, mockAccount.email);
-      await deleteDoc(doc(db, 'teachers', mockAccount.uid));
+      await deleteTeacherAccount(mockAccount.email || '', mockAccount.authPass || '', {
+        targetUid: mockAccount.uid,
+        institutionId: institution?.id || '',
+      });
+      // Delete schools/{uid} BEFORE teachers/{uid} so tenant rules can still verify ownership
       await deleteDoc(doc(db, 'schools', mockAccount.uid)).catch(() => {});
+      await deleteDoc(doc(db, 'teachers', mockAccount.uid));
       toast.success('Basic 9 Mock login removed cleanly.');
       if (typeof fetchTeachersList === 'function') await fetchTeachersList();
     } catch (err) {

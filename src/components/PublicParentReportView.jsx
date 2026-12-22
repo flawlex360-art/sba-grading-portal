@@ -25,6 +25,8 @@ import { db } from '../utils/firebase';
 import {
   BECE_AGGREGATE_BANDS,
   GES_GRADING_SCALE,
+  LEGACY_PARENT_REPORTS_COLLECTION,
+  PARENT_REPORTS_COLLECTION,
   PARENT_REPORT_TTL_DAYS,
   deriveParentReportInsights,
   getParentReportDocId,
@@ -156,17 +158,24 @@ export default function PublicParentReportView({ token }) {
       }
 
       try {
-        const ref = doc(db, 'schools', docId);
-        let snap;
-        try {
-          snap = await getDocFromServer(ref);
-        } catch {
-          snap = await getDoc(ref);
+        // Check dedicated `parentReports` collection first, then fall back to legacy `schools/pr_*` links
+        const readSnapshotFrom = async (colName) => {
+          const ref = doc(db, colName, docId);
+          try {
+            return await getDocFromServer(ref);
+          } catch {
+            return await getDoc(ref);
+          }
+        };
+
+        let snap = await readSnapshotFrom(PARENT_REPORTS_COLLECTION).catch(() => null);
+        if (!snap || !snap.exists()) {
+          snap = await readSnapshotFrom(LEGACY_PARENT_REPORTS_COLLECTION);
         }
 
         if (!active) return;
 
-        if (!snap.exists()) {
+        if (!snap || !snap.exists()) {
           setStatus('expired');
           return;
         }

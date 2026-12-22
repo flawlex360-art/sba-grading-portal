@@ -34,6 +34,8 @@ export const BECE_AGGREGATE_BANDS = [
 export const PARENT_REPORT_TTL_DAYS = 30;
 export const PARENT_REPORT_TTL_MS = PARENT_REPORT_TTL_DAYS * 24 * 60 * 60 * 1000;
 export const PARENT_REPORT_DOC_PREFIX = 'pr_';
+export const PARENT_REPORTS_COLLECTION = 'parentReports';
+export const LEGACY_PARENT_REPORTS_COLLECTION = 'schools';
 export const MAX_ACTIVE_REPORT_LINKS_ON_DOC = 200;
 
 export const DEFAULT_TERM_DATE = '2026-12-17';
@@ -490,6 +492,7 @@ export function buildParentReportSnapshot({
     createdAtMs: issuedMs,
     expiresAtMs,
     teacherUid: String(teacherUid || '').trim(),
+    institutionId: String(institution?.id || metadata?.institutionId || '').trim(),
     schoolId: String(institution?.id || metadata?.institutionId || '').trim(),
     schoolName,
     district,

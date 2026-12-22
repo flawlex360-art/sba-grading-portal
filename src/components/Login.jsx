@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, isConfigValid, getFirebaseConfig } from '../utils/firebase';
-import { doc, setDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { LogIn, Key, Mail, Lock, ShieldAlert, AlertCircle, HelpCircle, Save, Settings, Eye, EyeOff, X } from 'lucide-react';
 import { MADIFOR_LOGO_DATA_URI } from '../utils/logoAsset';
 
@@ -11,7 +11,6 @@ export default function Login({ onLoginSuccess }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [systemExists, setSystemExists] = useState(false);
   
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutTimer, setLockoutTimer] = useState(0);
@@ -29,18 +28,6 @@ export default function Login({ onLoginSuccess }) {
       setError(deletedErr);
       sessionStorage.removeItem('auth_deleted_error');
     }
-    const checkSystemExists = async () => {
-      try {
-        const q = query(collection(db, "teachers"), where("isSeniorSuperUser", "==", true));
-        const querySnapshot = await getDocs(q);
-        if (!querySnapshot.empty) {
-          setSystemExists(true);
-        }
-      } catch (e) {
-        console.error("Error checking admin status:", e);
-      }
-    };
-    checkSystemExists();
   }, []);
 
   // Handle lockout countdown
@@ -100,16 +87,33 @@ export default function Login({ onLoginSuccess }) {
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
-      let matchedTeacherDoc = null;
 
-      // Pre-check that the account still exists in Firestore (prevents deleted teachers from briefly signing in and out)
+      // Authenticate with Firebase Auth FIRST (required under locked-down Firestore security rules)
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const signedInUid = userCredential.user.uid;
+
+      // Post-auth verification: ensure the signed-in account still has an active Firestore profile
       if (normalizedEmail !== 'system@flawlex.com') {
-        const [tSnap, iSnap] = await Promise.all([
-          getDocs(query(collection(db, "teachers"), where("email", "==", normalizedEmail))),
-          getDocs(query(collection(db, "institutions"), where("adminEmail", "==", normalizedEmail)))
-        ]);
+        const teacherRef = doc(db, "teachers", signedInUid);
+        let teacherSnap = null;
+        try {
+          teacherSnap = await getDocFromServer(teacherRef);
+        } catch {
+          teacherSnap = await getDoc(teacherRef).catch(() => null);
+        }
 
-        if (tSnap.empty && iSnap.empty) {
+        const hasTeacherDoc = Boolean(teacherSnap && teacherSnap.exists());
+        let hasAdminInstitution = false;
+
+        if (!hasTeacherDoc) {
+          const iSnap = await getDocs(
+            query(collection(db, "institutions"), where("adminEmail", "==", normalizedEmail))
+          ).catch(() => ({ empty: true }));
+          hasAdminInstitution = !iSnap.empty;
+        }
+
+        if (!hasTeacherDoc && !hasAdminInstitution) {
+          await signOut(auth).catch(() => {});
           const newAttempts = failedAttempts + 1;
           setFailedAttempts(newAttempts);
           if (newAttempts >= 5) {
@@ -122,16 +126,13 @@ export default function Login({ onLoginSuccess }) {
           return;
         }
 
-        if (!tSnap.empty) {
-          matchedTeacherDoc = tSnap.docs[0];
+        // Keep teacher's stored authPass in sync (e.g. after "Forgot Password?" email reset)
+        const tData = hasTeacherDoc ? teacherSnap.data() : null;
+        if (tData && !tData.isSeniorSuperUser && tData.authPass !== password) {
+          updateDoc(teacherRef, { authPass: password }).catch(() => {});
         }
       }
 
-      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      // Keep teacher's stored authPass in sync (e.g. after "Forgot Password?" email reset) so future account deletion cleanly purges Firebase Auth
-      if (matchedTeacherDoc && !matchedTeacherDoc.data()?.isSeniorSuperUser && matchedTeacherDoc.data()?.authPass !== password) {
-        updateDoc(doc(db, "teachers", matchedTeacherDoc.id), { authPass: password }).catch(() => {});
-      }
       // Reset on success
       setFailedAttempts(0);
       setLockoutTimer(0);
@@ -151,9 +152,7 @@ export default function Login({ onLoginSuccess }) {
 
       let errMsg = `Invalid email or password. (${5 - newAttempts} attempts remaining)`;
       if (email.trim().toLowerCase() === 'system@flawlex.com') {
-        if (systemExists) {
-          setError(`Incorrect password for System account. (${5 - newAttempts} attempts remaining)`);
-        } else {
+        if (err.code === 'auth/user-not-found') {
           setError(
             <div className="flex flex-col gap-2">
               <span>System account not registered yet.</span>
@@ -167,6 +166,8 @@ export default function Login({ onLoginSuccess }) {
               </button>
             </div>
           );
+        } else {
+          setError(`Incorrect password for System account. (${5 - newAttempts} attempts remaining)`);
         }
         setLoading(false);
         return;

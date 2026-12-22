@@ -180,6 +180,8 @@ export function stripInternalRowFields(studentObj) {
   delete copy._origName;
   delete copy._origGender;
   delete copy._origDob;
+  delete copy._origParentName;
+  delete copy._origParentPhone;
   delete copy._rawData;
   return copy;
 }
@@ -216,6 +218,8 @@ export function buildRosterCommitPayload({
       name: normalizedName,
       gender: normalizeGender(row.gender),
       dateOfBirth: normalizeDateOfBirth(row.dateOfBirth),
+      parentName: String(row.parentName ?? row._rawData?.parentName ?? '').trim(),
+      parentPhone: String(row.parentPhone ?? row._rawData?.parentPhone ?? '').trim(),
     });
   }
 
@@ -239,6 +243,8 @@ export function buildRosterCommitPayload({
       name: normalizedName,
       gender: normalizeGender(draft.gender),
       dateOfBirth: normalizeDateOfBirth(draft.dateOfBirth),
+      parentName: String(draft.parentName || '').trim(),
+      parentPhone: String(draft.parentPhone || '').trim(),
     });
   }
 
@@ -249,9 +255,14 @@ export function buildRosterCommitPayload({
   const hasDobChange = cleanEnrolled.some(
     (row) => row.dateOfBirth !== normalizeDateOfBirth(row._origDob)
   );
+  const hasParentChange = cleanEnrolled.some(
+    (row) =>
+      row.parentName !== String(row._origParentName ?? row._rawData?.parentName ?? '').trim() ||
+      row.parentPhone !== String(row._origParentPhone ?? row._rawData?.parentPhone ?? '').trim()
+  );
   const needsReorder = hasDeletion || hasAddition || hasRename;
 
-  if (!needsReorder && !hasGenderChange && !hasDobChange) {
+  if (!needsReorder && !hasGenderChange && !hasDobChange && !hasParentChange) {
     return {
       hasError: false,
       hasChanges: false,
@@ -264,7 +275,7 @@ export function buildRosterCommitPayload({
   }
 
   if (!needsReorder) {
-    // Only gender or DOB values changed on existing rows; keep S/N order stable
+    // Only gender, DOB, or parent contact values changed on existing rows; keep S/N order stable
     const updatedRoster = [...cleanEnrolled]
       .sort((a, b) => (a._origSn ?? 0) - (b._origSn ?? 0))
       .map((row) => {
@@ -279,6 +290,16 @@ export function buildRosterCommitPayload({
           next.dateOfBirth = row.dateOfBirth;
         } else {
           delete next.dateOfBirth;
+        }
+        if (row.parentName) {
+          next.parentName = row.parentName;
+        } else if (row._origParentName !== undefined) {
+          delete next.parentName;
+        }
+        if (row.parentPhone) {
+          next.parentPhone = row.parentPhone;
+        } else if (row._origParentPhone !== undefined) {
+          delete next.parentPhone;
         }
         return next;
       });
@@ -322,6 +343,12 @@ export function buildRosterCommitPayload({
       next.dateOfBirth = item.dateOfBirth;
     } else {
       delete next.dateOfBirth;
+    }
+    if (item.parentName) {
+      next.parentName = item.parentName;
+    }
+    if (item.parentPhone) {
+      next.parentPhone = item.parentPhone;
     }
     return next;
   });

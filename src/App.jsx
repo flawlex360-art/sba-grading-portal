@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { LayoutDashboard, Users, FileSpreadsheet, Award, FileCode, Settings, Sun, Moon, Bot, Key, LogOut, Shield, ChevronDown, TrendingUp, MessageSquare, GraduationCap } from 'lucide-react';
+import { LayoutDashboard, Users, FileSpreadsheet, Award, FileCode, Settings, Sun, Moon, Bot, Key, LogOut, Shield, ChevronDown, TrendingUp, MessageSquare, GraduationCap, Lock } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import Roster from './components/Roster';
 import ParentsSmsTab from './components/ParentsSmsTab';
 import PublicParentReportView from './components/PublicParentReportView';
 import Basic9MockPortal from './components/Basic9MockPortal';
+import { NetworkSyncBanner, PwaInstallButton } from './components/NetworkSyncBanner';
 import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockEnabledForInstitution, isBeceMockProfile } from './utils/beceMockEngine';
 import Gradebook from './components/Gradebook';
 import KgAssessmentBook from './components/KgAssessmentBook';
@@ -38,6 +39,7 @@ import {
 } from './utils/parentReportHelpers';
 import {
   isTermSelectable,
+  isTermLocked,
   getOrderedTermOptions,
 } from './utils/rolloverHelpers';
 import {
@@ -173,6 +175,41 @@ export default function App() {
   viewingTermRef.current = viewingTerm;
   const userProfileRef = useRef(userProfile);
   userProfileRef.current = userProfile;
+  const institutionRef = useRef(institution);
+  institutionRef.current = institution;
+  const prevActiveTermLockedRef = useRef(false);
+
+  // Offline-resilient batched grade save queue (reduces Firestore writes & auto-syncs on reconnect)
+  const pendingGradeQueueRef = useRef(new Map());
+  const gradeFlushPromiseRef = useRef(null);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'pending' | 'saving' | 'saved' | 'offline' | 'error'
+
+  const persistPendingQueueToStorage = () => {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const entries = Array.from(pendingGradeQueueRef.current.entries());
+      if (entries.length === 0) {
+        localStorage.removeItem('websba_pending_grades_v1');
+      } else {
+        localStorage.setItem('websba_pending_grades_v1', JSON.stringify(entries));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  // Notify open teacher tabs immediately if the Headteacher locks the active term live
+  useEffect(() => {
+    const lockedNow = isTermLocked(institution, activeTerm);
+    if (lockedNow && !prevActiveTermLockedRef.current && currentUser && !userProfile?.isAdmin && !userProfile?.isSeniorSuperUser) {
+      toast(`${activeTerm} has been locked by the Headteacher. Editing is paused until unlocked.`, {
+        icon: '🔒',
+        duration: 5000,
+      });
+    }
+    prevActiveTermLockedRef.current = lockedNow;
+  }, [institution, activeTerm, currentUser, userProfile?.isAdmin, userProfile?.isSeniorSuperUser]);
   const activeClassEntryRef = useRef(activeClassEntry);
   activeClassEntryRef.current = activeClassEntry;
   const currentUserRef = useRef(currentUser);
@@ -917,6 +954,7 @@ export default function App() {
         const initLevel = resolveSchoolLevel(initClassName, currentProf?.level);
         const isKgInit = initLevel === SCHOOL_LEVELS.KG;
         const template = {
+          institutionId: fetchedInstData?.id || currentProf?.institutionId || institution?.id || '',
           metadata: {
             schoolName: fetchedInstData?.schoolName || "My School Name",
             district: "My District",
@@ -1021,6 +1059,10 @@ export default function App() {
 
   const handleSaveMetadata = async (newMeta) => {
     if (isSubjectTeacherMode) return;
+    if (isTermLocked(institutionRef.current, activeTermRef.current)) {
+      toast.error(`${activeTermRef.current} is locked by the Headteacher and cannot be edited.`);
+      return;
+    }
     const lockedHeadTeacherName = resolveHeadTeacherName(institution, metadata);
     const cleanTeacherName = String(newMeta?.teacherName || '').trim();
     const parsedTimesOpen = parseInt(String(newMeta?.timesOpen ?? ''), 10);
@@ -1067,6 +1109,10 @@ export default function App() {
   const handleSaveRoster = async (newRoster, snMap = null) => {
     if (isSubjectTeacherMode) {
       throw new Error("Subject teachers cannot modify the class student roster.");
+    }
+    if (isTermLocked(institutionRef.current, activeTermRef.current)) {
+      toast.error(`${activeTermRef.current} is locked by the Headteacher. Unlock the term to edit the roster.`);
+      throw new Error("TERM_LOCKED");
     }
     const targetDocId = activeSchoolDocId || currentUser?.uid;
     if (!currentUser || !targetDocId) return;
@@ -1246,73 +1292,229 @@ export default function App() {
     }
   };
 
+  const flushPendingGradeSaves = async () => {
+    if (gradeFlushPromiseRef.current) {
+      return gradeFlushPromiseRef.current;
+    }
+    if (pendingGradeQueueRef.current.size === 0) {
+      setPendingSyncCount(0);
+      setSyncStatus('idle');
+      return { ok: true, flushed: 0 };
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncStatus('offline');
+      return { ok: false, offline: true };
+    }
+
+    const runFlush = async () => {
+      setSyncStatus('saving');
+      // Group queued subjects by (targetDocId, termKey) so each group commits in ONE atomic transaction
+      const snapshotEntries = Array.from(pendingGradeQueueRef.current.entries());
+      const groups = new Map();
+      for (const [queueKey, item] of snapshotEntries) {
+        const gKey = `${item.targetDocId}::${item.termKey}`;
+        if (!groups.has(gKey)) groups.set(gKey, []);
+        groups.get(gKey).push({ queueKey, item });
+      }
+
+      let anyFailed = false;
+      let anyOffline = false;
+      let lastError = null;
+
+      for (const batchItems of groups.values()) {
+        const first = batchItems[0].item;
+        const { targetDocId, termKey, rosterVerSnapshot, studentsSnapshot } = first;
+
+        if (isTermLocked(institutionRef.current, termKey)) {
+          // Drop queued items for a locked term so they do not keep retrying
+          batchItems.forEach(({ queueKey }) => pendingGradeQueueRef.current.delete(queueKey));
+          toast.error(`${termKey} is locked by the Headteacher. Marks were not saved.`);
+          anyFailed = true;
+          lastError = new Error('TERM_LOCKED');
+          continue;
+        }
+
+        try {
+          const schoolRef = doc(db, "schools", targetDocId);
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(schoolRef);
+            if (!snap.exists()) {
+              throw new Error("Class record does not exist.");
+            }
+            const sData = snap.data();
+            const serverTermData = sData.terms?.[termKey] || {};
+            const serverVer = serverTermData.rosterVersion || 0;
+            const serverStudents = serverTermData.students || [];
+
+            // Protect against S/N reshuffling if Form Master edited the roster while Gradebook was open
+            const snChanged = serverStudents.length !== studentsSnapshot.length ||
+              serverStudents.some((st, idx) => st.sn !== studentsSnapshot[idx]?.sn || st.name !== studentsSnapshot[idx]?.name);
+
+            if ((serverVer !== rosterVerSnapshot && serverVer > 0) || snChanged) {
+              const err = new Error("ROSTER_VERSION_MISMATCH");
+              err.code = "ROSTER_VERSION_MISMATCH";
+              throw err;
+            }
+
+            const auditMeta = {
+              updatedBy: currentUser?.uid || '',
+              updatedByName: userProfileRef.current?.name || currentUser?.email || "Teacher",
+              updatedAt: new Date().toISOString()
+            };
+
+            const fieldArgs = [];
+            batchItems.forEach(({ item }) => {
+              fieldArgs.push(
+                new FieldPath('terms', termKey, 'grades', item.subjectKey),
+                item.subjectGrades,
+                new FieldPath('terms', termKey, 'gradeMeta', item.subjectKey),
+                auditMeta
+              );
+            });
+
+            tx.update(schoolRef, ...fieldArgs);
+          });
+
+          // Remove only entries whose queued timestamp wasn't superseded while transaction was in flight
+          batchItems.forEach(({ queueKey, item }) => {
+            const live = pendingGradeQueueRef.current.get(queueKey);
+            if (live && live.queuedAt === item.queuedAt) {
+              pendingGradeQueueRef.current.delete(queueKey);
+            }
+          });
+        } catch (e) {
+          if (e?.code === "ROSTER_VERSION_MISMATCH" || e?.message === "ROSTER_VERSION_MISMATCH") {
+            batchItems.forEach(({ queueKey }) => pendingGradeQueueRef.current.delete(queueKey));
+            persistPendingQueueToStorage();
+            setPendingSyncCount(pendingGradeQueueRef.current.size);
+            toast.error("The Form Master just updated the class student list! Reloading fresh student list to protect grade accuracy...", { duration: 4000 });
+            sessionStorage.setItem('targetViewingClassUid', targetDocId);
+            setTimeout(() => window.location.reload(), 1500);
+            return { ok: false, code: 'ROSTER_VERSION_MISMATCH' };
+          }
+          const msg = String(e?.message || '').toLowerCase();
+          const isOfflineErr =
+            (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+            e?.code === 'unavailable' ||
+            e?.code === 'failed-precondition' ||
+            msg.includes('offline') ||
+            msg.includes('network');
+          if (isOfflineErr) {
+            anyOffline = true;
+          } else {
+            console.error("Grades sync error:", e);
+            toast.error("Failed to save marks to the server. Changes remain queued locally.");
+          }
+          anyFailed = true;
+          lastError = e;
+        }
+      }
+
+      persistPendingQueueToStorage();
+      const remaining = pendingGradeQueueRef.current.size;
+      setPendingSyncCount(remaining);
+
+      if (anyOffline) {
+        setSyncStatus('offline');
+        return { ok: false, offline: true, remaining };
+      }
+      if (anyFailed) {
+        setSyncStatus('error');
+        return { ok: false, error: lastError, remaining };
+      }
+      if (remaining > 0) {
+        // More edits arrived while flushing — flush them next
+        setSyncStatus('pending');
+        return { ok: true, remaining };
+      }
+      setSyncStatus('saved');
+      return { ok: true, remaining: 0 };
+    };
+
+    gradeFlushPromiseRef.current = runFlush().finally(() => {
+      gradeFlushPromiseRef.current = null;
+    });
+    return gradeFlushPromiseRef.current;
+  };
+
+  // Auto-flush queued offline gradebook edits when internet returns + warn before closing with pending writes
+  useEffect(() => {
+    const handleOnline = () => {
+      if (pendingGradeQueueRef.current.size > 0) {
+        flushPendingGradeSaves().then((res) => {
+          if (res?.ok) {
+            toast.success('Connection restored — queued gradebook changes synced!', { id: 'offline-resync' });
+          }
+        });
+      } else {
+        setSyncStatus((prev) => (prev === 'offline' ? 'idle' : prev));
+      }
+    };
+    const handleOffline = () => {
+      setSyncStatus('offline');
+    };
+    const handleBeforeUnload = (e) => {
+      if (pendingGradeQueueRef.current.size > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [currentUser]);
+
   const handleSaveGrades = async (subjectKey, subjectGrades) => {
     const targetDocId = activeSchoolDocId || currentUser?.uid;
-    if (!currentUser || !targetDocId) return;
+    const termKey = activeTermRef.current;
+    if (!currentUser || !targetDocId) return { ok: false, code: 'NO_USER' };
 
-    // Optimistically update local state for smooth typing/blur
-    const updatedGrades = { ...grades, [subjectKey]: subjectGrades };
-    setGrades(updatedGrades);
+    if (isTermLocked(institutionRef.current, termKey)) {
+      toast.error(`${termKey} is locked by the Headteacher and cannot be edited.`);
+      return { ok: false, code: 'TERM_LOCKED' };
+    }
 
-    setTermData(prev => ({
+    // Functional optimistic state updates so rapid multi-subject flushes never overwrite each other
+    setGrades((prev) => ({ ...(prev || {}), [subjectKey]: subjectGrades }));
+    setTermData((prev) => ({
       ...prev,
-      [activeTerm]: {
-        ...(prev[activeTerm] || {}),
-        grades: updatedGrades
-      }
+      [termKey]: {
+        ...(prev?.[termKey] || {}),
+        grades: {
+          ...(prev?.[termKey]?.grades || {}),
+          [subjectKey]: subjectGrades,
+        },
+      },
     }));
 
-    try {
-      const schoolRef = doc(db, "schools", targetDocId);
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(schoolRef);
-        if (!snap.exists()) {
-          throw new Error("Class record does not exist.");
-        }
-        const sData = snap.data();
-        const serverTermData = sData.terms?.[activeTerm] || {};
-        const serverVer = serverTermData.rosterVersion || 0;
-        const serverStudents = serverTermData.students || [];
-        const localStudents = studentsRef.current || [];
+    const queueKey = `${targetDocId}::${termKey}::${subjectKey}`;
+    pendingGradeQueueRef.current.set(queueKey, {
+      targetDocId,
+      termKey,
+      subjectKey,
+      subjectGrades,
+      rosterVerSnapshot: rosterVersionRef.current || 0,
+      studentsSnapshot: Array.isArray(studentsRef.current) ? studentsRef.current : [],
+      queuedAt: Date.now(),
+    });
+    persistPendingQueueToStorage();
+    setPendingSyncCount(pendingGradeQueueRef.current.size);
 
-        // Protect against S/N reshuffling if Form Master edited the roster while Gradebook was open
-        const snChanged = serverStudents.length !== localStudents.length ||
-          serverStudents.some((st, idx) => st.sn !== localStudents[idx]?.sn || st.name !== localStudents[idx]?.name);
-
-        if ((serverVer !== rosterVersionRef.current && serverVer > 0) || snChanged) {
-          const err = new Error("ROSTER_VERSION_MISMATCH");
-          err.code = "ROSTER_VERSION_MISMATCH";
-          throw err;
-        }
-
-        const auditMeta = {
-          updatedBy: currentUser.uid,
-          updatedByName: userProfile?.name || currentUser.email || "Teacher",
-          updatedAt: new Date().toISOString()
-        };
-
-        tx.update(
-          schoolRef,
-          new FieldPath('terms', activeTerm, 'grades', subjectKey),
-          subjectGrades,
-          new FieldPath('terms', activeTerm, 'gradeMeta', subjectKey),
-          auditMeta
-        );
-      });
-    } catch (e) {
-      if (e?.code === "ROSTER_VERSION_MISMATCH" || e?.message === "ROSTER_VERSION_MISMATCH") {
-        toast.error("The Form Master just updated the class student list! Reloading fresh student list to protect grade accuracy...", { duration: 4000 });
-        sessionStorage.setItem('targetViewingClassUid', targetDocId);
-        setTimeout(() => window.location.reload(), 1500);
-        return;
-      }
-      console.error("Grades sync error:", e);
-      toast.error("Failed to save marks to the server. Please check your connection.");
-    }
+    return flushPendingGradeSaves();
   };
 
   const handleSaveStudentReport = async (updatedStudent) => {
     if (isSubjectTeacherMode) return;
+    if (isTermLocked(institutionRef.current, activeTermRef.current)) {
+      toast.error(`${activeTermRef.current} is locked by the Headteacher. Unlock the term to edit report details.`);
+      return;
+    }
     // 1. Update the authoritative ref synchronously so concurrent calls see this change instantly
     const latestRoster = studentsRef.current.map(s => s.sn === updatedStudent.sn ? updatedStudent : s);
     studentsRef.current = latestRoster;
@@ -1376,8 +1578,9 @@ export default function App() {
   const handleStartNewYear = async (newAcademicYear) => {
     if (!currentUser) return;
     
-    // 1. Take a snapshot of everything
+    // 1. Take a snapshot of everything (including institutionId for tenant-scoped archives)
     const snapshot = {
+      institutionId: institution?.id || userProfile?.institutionId || '',
       metadata: metadata,
       termData: termData,
       timestamp: new Date().toISOString(),
@@ -1426,6 +1629,9 @@ export default function App() {
 
 
   const handleLogout = async () => {
+    if (pendingGradeQueueRef.current.size > 0) {
+      await flushPendingGradeSaves().catch(() => {});
+    }
     try {
       localStorage.removeItem('school_active_tab');
     } catch {}
@@ -1635,9 +1841,12 @@ if (userProfile?.isSeniorSuperUser) {
   });
 
   const isPrinting = printAll || !!printSingleStudent;
-  const isReadOnly = viewingTerm !== activeTerm;
+  const isHistoricalTerm = viewingTerm !== activeTerm;
+  const isTermLockedNow = isTermLocked(institution, viewingTerm);
+  const isReadOnly = isHistoricalTerm || isTermLockedNow;
+  const readOnlyReason = isHistoricalTerm ? 'archived' : isTermLockedNow ? 'locked' : null;
   const historicalTermMeta =
-    isReadOnly && termData?.[viewingTerm]?.meta && typeof termData[viewingTerm].meta === 'object'
+    isHistoricalTerm && termData?.[viewingTerm]?.meta && typeof termData[viewingTerm].meta === 'object'
       ? termData[viewingTerm].meta
       : null;
   const effectiveMetadata = historicalTermMeta
@@ -1714,8 +1923,12 @@ if (userProfile?.isSeniorSuperUser) {
             <div className="relative group shrink-0 max-w-[148px] sm:max-w-none">
               <select
                 value={activeClassEntry?.classUid || ''}
-                onChange={(e) => {
-                  sessionStorage.setItem('targetViewingClassUid', e.target.value);
+                onChange={async (e) => {
+                  const nextUid = e.target.value;
+                  if (pendingGradeQueueRef.current.size > 0) {
+                    await flushPendingGradeSaves().catch(() => {});
+                  }
+                  sessionStorage.setItem('targetViewingClassUid', nextUid);
                   sessionStorage.setItem('targetViewingTerm', viewingTerm);
                   window.location.reload();
                 }}
@@ -1746,11 +1959,14 @@ if (userProfile?.isSeniorSuperUser) {
             <div className="relative group shrink-0">
               <select 
                 value={viewingTerm}
-                onChange={(e) => {
+                onChange={async (e) => {
                   const chosenTerm = e.target.value;
                   if (!isTermSelectable(chosenTerm, activeTerm)) {
                     toast.error(`${chosenTerm} is not active yet.`);
                     return;
+                  }
+                  if (pendingGradeQueueRef.current.size > 0) {
+                    await flushPendingGradeSaves().catch(() => {});
                   }
                   if (activeClassEntry?.classUid) {
                     sessionStorage.setItem('targetViewingClassUid', activeClassEntry.classUid);
@@ -1759,9 +1975,11 @@ if (userProfile?.isSeniorSuperUser) {
                   window.location.reload();
                 }}
                 className={`appearance-none outline-none text-[10px] sm:text-xs font-black tracking-normal sm:tracking-wider pl-2 pr-5 sm:pl-4 sm:pr-10 py-1.5 sm:py-2 rounded-lg sm:rounded-xl transition-all cursor-pointer shadow-sm ${
-                  isReadOnly 
-                    ? 'bg-gradient-to-br from-amber-100 to-amber-50 dark:from-amber-900/40 dark:to-amber-950/40 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/50 hover:shadow-amber-500/10' 
-                    : 'bg-gradient-to-br from-white to-zinc-50 dark:from-zinc-900 dark:to-zinc-950 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 hover:shadow-lg focus:ring-2 focus:ring-emerald-500/20'
+                  isHistoricalTerm
+                    ? 'bg-gradient-to-br from-amber-100 to-amber-50 dark:from-amber-900/40 dark:to-amber-950/40 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/50 hover:shadow-amber-500/10'
+                    : isTermLockedNow
+                      ? 'bg-gradient-to-br from-rose-100 to-rose-50 dark:from-rose-900/40 dark:to-rose-950/40 text-rose-900 dark:text-rose-200 border border-rose-300 dark:border-rose-700/50'
+                      : 'bg-gradient-to-br from-white to-zinc-50 dark:from-zinc-900 dark:to-zinc-950 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 hover:shadow-lg focus:ring-2 focus:ring-emerald-500/20'
                 }`}
                 title="Switch between completed terms and the active term"
               >
@@ -1783,12 +2001,16 @@ if (userProfile?.isSeniorSuperUser) {
               </div>
               {isReadOnly && (
                 <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
+                  <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isTermLockedNow && !isHistoricalTerm ? 'bg-rose-400' : 'bg-amber-400'}`}></span>
+                  <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${isTermLockedNow && !isHistoricalTerm ? 'bg-rose-500' : 'bg-amber-500'}`}></span>
                 </span>
               )}
             </div>
-          )}          {/* Theme Switcher */}
+          )}
+
+          <PwaInstallButton compact />
+
+          {/* Theme Switcher */}
           <button
             onClick={toggleTheme}
             className="p-1.5 sm:p-2 shrink-0 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
@@ -1817,6 +2039,23 @@ if (userProfile?.isSeniorSuperUser) {
           )}
         </div>
       </header>
+
+      {/* Live Offline / Pending Sync Banner (hidden when online & synced) */}
+      <NetworkSyncBanner
+        pendingCount={pendingSyncCount}
+        syncStatus={syncStatus}
+        onRetrySync={() => flushPendingGradeSaves()}
+      />
+
+      {/* Headteacher Term Lock Banner */}
+      {isTermLockedNow && !isHistoricalTerm && (
+        <div className="no-print bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 px-3 sm:px-6 py-2 flex items-center gap-2 text-xs text-rose-900 dark:text-rose-200">
+          <Lock className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+          <span className="font-semibold">
+            {viewingTerm} marks are locked by the Headteacher. Gradebook, roster, and report edits are read-only; printing, PDFs, and parent SMS remain available.
+          </span>
+        </div>
+      )}
 
       {/* 2. Secondary Tab Switcher */}
       <nav className="bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print">
@@ -1853,6 +2092,7 @@ if (userProfile?.isSeniorSuperUser) {
             onExportYearlyData={handleExportYearlyData}
             teacherSubjects={teacherSubjects}
             isReadOnly={isReadOnly}
+            readOnlyReason={readOnlyReason}
             viewingTerm={viewingTerm}
           />
         )}
@@ -1862,6 +2102,7 @@ if (userProfile?.isSeniorSuperUser) {
             metadata={effectiveMetadata}
             onSave={handleSaveRoster}
             isReadOnly={isReadOnly}
+            readOnlyReason={readOnlyReason}
           />
         )}
         {!isSubjectTeacherMode && activeTab === 'parents' && (
@@ -1881,7 +2122,7 @@ if (userProfile?.isSeniorSuperUser) {
             onPublishParentReports={handlePublishParentReports}
             onDeleteParentReports={handleDeleteParentReports}
             onGoToRoster={() => setActiveTab('roster')}
-            isReadOnly={isReadOnly}
+            isReadOnly={isHistoricalTerm}
           />
         )}
         {activeTab === 'gradebook' && (
@@ -1893,6 +2134,7 @@ if (userProfile?.isSeniorSuperUser) {
               teacherSubjects={gradebookSubjects}
               metadata={effectiveMetadata}
               isReadOnly={isReadOnly}
+              readOnlyReason={readOnlyReason}
             />
           ) : (
             <Gradebook
@@ -1902,6 +2144,7 @@ if (userProfile?.isSeniorSuperUser) {
               teacherSubjects={gradebookSubjects}
               apiKey={apiKey}
               isReadOnly={isReadOnly}
+              readOnlyReason={readOnlyReason}
             />
           )
         )}
@@ -1947,6 +2190,7 @@ if (userProfile?.isSeniorSuperUser) {
             teacherSubjects={teacherSubjects}
             viewingTerm={viewingTerm}
             isReadOnly={isReadOnly || isSubjectTeacherMode}
+            readOnlyReason={readOnlyReason}
             isSubjectTeacherView={isSubjectTeacherMode}
             institution={institution}
             termData={termData}

@@ -1269,6 +1269,7 @@ export function buildBeceMockParentSnapshot({
     createdAtMs: issuedMs,
     expiresAtMs,
     teacherUid: String(mockDocUid || '').trim(),
+    institutionId: String(institution?.id || metadata?.institutionId || '').trim(),
     schoolId: String(institution?.id || metadata?.institutionId || '').trim(),
     schoolName,
     district: String(metadata?.district || institution?.district || '').trim(),

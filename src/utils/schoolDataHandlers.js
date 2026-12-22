@@ -28,6 +28,8 @@ import {
   generateReportToken,
   getParentReportDocId,
   partitionExpiredReportLinks,
+  PARENT_REPORTS_COLLECTION,
+  LEGACY_PARENT_REPORTS_COLLECTION,
   resolveHeadTeacherName,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
@@ -919,6 +921,14 @@ export async function cleanupExpiredParentReportsInDoc({ db, targetDocId, rawLin
   }
 
   try {
+    const collectionByToken = new Map();
+    (Array.isArray(rawLinks) ? rawLinks : []).forEach((item) => {
+      const tok = String(item?.token || '').trim().toLowerCase();
+      if (tok) {
+        collectionByToken.set(tok, item?.collection || LEGACY_PARENT_REPORTS_COLLECTION);
+      }
+    });
+
     const toDeleteNow = expiredTokens.slice(0, 100);
     const remainingExpiredSet = new Set(expiredTokens.slice(100));
     const keptRemaining = (Array.isArray(rawLinks) ? rawLinks : []).filter((item) =>
@@ -930,7 +940,8 @@ export async function cleanupExpiredParentReportsInDoc({ db, targetDocId, rawLin
     toDeleteNow.forEach((tok) => {
       const snapDocId = getParentReportDocId(tok);
       if (snapDocId) {
-        batch.delete(doc(db, 'schools', snapDocId));
+        const targetCol = collectionByToken.get(tok) || LEGACY_PARENT_REPORTS_COLLECTION;
+        batch.delete(doc(db, targetCol, snapDocId));
       }
     });
     batch.update(doc(db, 'schools', targetDocId), {
@@ -1014,6 +1025,7 @@ export async function publishParentReportsInDoc({
       expiresAtMs: snapshotData.expiresAtMs,
       studentSn: learner.sn,
       term: snapshotData.term,
+      collection: PARENT_REPORTS_COLLECTION,
     });
   }
 
@@ -1021,20 +1033,30 @@ export async function publishParentReportsInDoc({
     const chunk = writeOps.slice(i, i + 40);
     const batch = writeBatch(db);
     chunk.forEach(({ snapDocId, snapshotData }) => {
-      batch.set(doc(db, 'schools', snapDocId), snapshotData);
+      batch.set(doc(db, PARENT_REPORTS_COLLECTION, snapDocId), snapshotData);
     });
     await batch.commit();
   }
 
+  const combinedForOverflow = [...cleanActiveLinks, ...newTrackingEntries];
+  const overflowColByToken = new Map();
+  combinedForOverflow.forEach((item) => {
+    const tok = String(item?.token || '').trim().toLowerCase();
+    if (tok) overflowColByToken.set(tok, item?.collection || LEGACY_PARENT_REPORTS_COLLECTION);
+  });
+
   const { activeLinks: finalActiveLinks, expiredTokens: overflowTokens } =
-    partitionExpiredReportLinks([...cleanActiveLinks, ...newTrackingEntries], nowMs);
+    partitionExpiredReportLinks(combinedForOverflow, nowMs);
 
   try {
     if (overflowTokens.length > 0) {
       const purgeBatch = writeBatch(db);
       overflowTokens.slice(0, 100).forEach((oldTok) => {
         const oldDocId = getParentReportDocId(oldTok);
-        if (oldDocId) purgeBatch.delete(doc(db, 'schools', oldDocId));
+        if (oldDocId) {
+          const targetCol = overflowColByToken.get(oldTok) || LEGACY_PARENT_REPORTS_COLLECTION;
+          purgeBatch.delete(doc(db, targetCol, oldDocId));
+        }
       });
       purgeBatch.update(doc(db, 'schools', targetDocId), {
         activeParentReportLinks: finalActiveLinks,
@@ -1059,6 +1081,12 @@ export async function publishParentReportsInDoc({
  */
 export async function deleteParentReportsInDoc({ db, targetDocId, tokens = [], activeLinks = [] }) {
   const safeLinks = Array.isArray(activeLinks) ? activeLinks : [];
+  const colByToken = new Map();
+  safeLinks.forEach((item) => {
+    const tok = String(item?.token || '').trim().toLowerCase();
+    if (tok && item?.collection) colByToken.set(tok, item.collection);
+  });
+
   const cleanTokens = [
     ...new Set(
       (Array.isArray(tokens) ? tokens : [])
@@ -1075,14 +1103,21 @@ export async function deleteParentReportsInDoc({ db, targetDocId, tokens = [], a
   );
 
   try {
-    for (let i = 0; i < cleanTokens.length; i += 200) {
-      const chunk = cleanTokens.slice(i, i + 200);
+    for (let i = 0; i < cleanTokens.length; i += 100) {
+      const chunk = cleanTokens.slice(i, i + 100);
       const batch = writeBatch(db);
       chunk.forEach((tok) => {
         const snapDocId = getParentReportDocId(tok);
-        if (snapDocId) batch.delete(doc(db, 'schools', snapDocId));
+        if (!snapDocId) return;
+        const explicitCol = colByToken.get(tok);
+        if (explicitCol) {
+          batch.delete(doc(db, explicitCol, snapDocId));
+        } else {
+          batch.delete(doc(db, PARENT_REPORTS_COLLECTION, snapDocId));
+          batch.delete(doc(db, LEGACY_PARENT_REPORTS_COLLECTION, snapDocId));
+        }
       });
-      if (i + 200 >= cleanTokens.length) {
+      if (i + 100 >= cleanTokens.length) {
         batch.update(doc(db, 'schools', targetDocId), {
           activeParentReportLinks: nextTracking,
         });

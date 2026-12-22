@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
+import { Timestamp, doc, setDoc } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { db } from '../utils/firebase';
 import { buildBeceMockParentSnapshot } from '../utils/beceMockEngine';
@@ -35,6 +35,7 @@ import {
 } from '../utils/smsService';
 import {
   DEFAULT_TIMES_OPEN,
+  PARENT_REPORTS_COLLECTION,
   PARENT_REPORT_TTL_DAYS,
   buildParentReportUrl,
   generateReportToken,
@@ -382,7 +383,8 @@ export default function Basic9ParentsSmsTab({
             mockDocUid,
             token: reportToken,
           });
-          await setDoc(doc(db, 'schools', snapDocId), snapPayload);
+          snapPayload.expireAt = Timestamp.fromMillis(snapPayload.expiresAtMs);
+          await setDoc(doc(db, PARENT_REPORTS_COLLECTION, snapDocId), snapPayload);
           reportLink = buildParentReportUrl(reportToken);
           createdTokens.push(reportToken);
           createdTracking.push({
@@ -392,6 +394,8 @@ export default function Basic9ParentsSmsTab({
             mockId: activeMock?.id || 'mock_1',
             createdAt: snapPayload.createdAt,
             expiresAt: snapPayload.expiresAt,
+            expiresAtMs: snapPayload.expiresAtMs,
+            collection: PARENT_REPORTS_COLLECTION,
           });
         }
         recipientsPayload.push({

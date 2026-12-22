@@ -12,6 +12,10 @@ import {
   ClipboardList,
   ArrowDown,
   RotateCcw,
+  Upload,
+  FileSpreadsheet,
+  Download,
+  Lock,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { generateGradingSheetDocx } from '../utils/docxGenerator';
@@ -23,11 +27,17 @@ import {
   stripInternalRowFields,
   buildRosterCommitPayload,
 } from '../utils/rosterHelpers';
+import {
+  parseBulkRosterInput,
+  parseRosterUploadFile,
+  classifyBulkImportEntries,
+  downloadRosterImportTemplate,
+} from '../utils/rosterImportHelpers';
 
 /**
  * Interactive Mobile-First Class Roster Sheet
  */
-const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) => {
+const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, readOnlyReason = null }) => {
   const rowSeqRef = useRef(0);
   const nextRowId = useCallback((prefix) => {
     rowSeqRef.current += 1;
@@ -54,17 +64,23 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
       const cleanName = normalizeStudentName(student?.name);
       const cleanGender = normalizeGender(student?.gender);
       const cleanDob = normalizeDateOfBirth(student?.dateOfBirth || student?.dob);
+      const cleanParentName = String(student?.parentName || '').trim();
+      const cleanParentPhone = String(student?.parentPhone || '').trim();
       return {
         _rowId: existingRowId || nextRowId('enr'),
         _origSn: student?.sn,
         _origName: cleanName,
         _origGender: cleanGender,
         _origDob: cleanDob,
+        _origParentName: cleanParentName,
+        _origParentPhone: cleanParentPhone,
         _rawData: stripInternalRowFields(student),
         sn: student?.sn,
         name: cleanName,
         gender: cleanGender,
         dateOfBirth: cleanDob,
+        parentName: cleanParentName,
+        parentPhone: cleanParentPhone,
       };
     },
     [nextRowId]
@@ -255,6 +271,8 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
               name: draft.name,
               gender: draft.gender,
               dateOfBirth: draft.dateOfBirth || '',
+              parentName: draft.parentName || nextEnrolled[idx].parentName || '',
+              parentPhone: draft.parentPhone || nextEnrolled[idx].parentPhone || '',
             };
           } else {
             remainingDrafts.push(draft);
@@ -278,7 +296,9 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
         (r) =>
           normalizeStudentName(r.name) !== r._origName ||
           normalizeGender(r.gender) !== r._origGender ||
-          normalizeDateOfBirth(r.dateOfBirth) !== (r._origDob || '')
+          normalizeDateOfBirth(r.dateOfBirth) !== (r._origDob || '') ||
+          String(r.parentName || '').trim() !== String(r._origParentName || '').trim() ||
+          String(r.parentPhone || '').trim() !== String(r._origParentPhone || '').trim()
       );
 
     if (!hasLocalEnrolledEdits) {
@@ -693,7 +713,15 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
     }
   };
 
-  // --- Multi-line Paste Handling (Direct table paste + Paste List modal) ---
+  const [importTab, setImportTab] = useState('paste'); // 'paste' | 'file'
+  const [uploadedEntries, setUploadedEntries] = useState([]);
+  const [uploadedFileName, setUploadedFileName] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [isParsingUpload, setIsParsingUpload] = useState(false);
+  const [fillMissingExisting, setFillMissingExisting] = useState(true);
+  const rosterFileInputRef = useRef(null);
+
+  // --- Multi-line Paste & Excel/CSV Import Handling ---
 
   const insertParsedEntriesAtDraft = useCallback(
     (entries, targetDraftId = null) => {
@@ -705,6 +733,8 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
           name: item.name,
           gender: item.gender,
           dateOfBirth: normalizeDateOfBirth(item.dateOfBirth),
+          parentName: String(item.parentName || '').trim(),
+          parentPhone: String(item.parentPhone || '').trim(),
         }));
 
         let nextList;
@@ -774,16 +804,87 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
     scheduleAutoSave(4000, true);
   };
 
-  const parsedModalPreview = useMemo(() => parsePastedRosterText(pasteText), [pasteText]);
+  const parsedPastePreview = useMemo(() => parseBulkRosterInput(pasteText), [pasteText]);
+  const activeImportRawEntries = importTab === 'file' ? uploadedEntries : parsedPastePreview;
+  const importClassification = useMemo(
+    () => classifyBulkImportEntries(activeImportRawEntries, [...enrolledRows, ...draftRows]),
+    [activeImportRawEntries, enrolledRows, draftRows]
+  );
 
-  const handleConfirmPasteModal = () => {
-    if (!parsedModalPreview.length) return;
+  const handleRosterFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError('');
+    setIsParsingUpload(true);
+    try {
+      const parsed = await parseRosterUploadFile(file);
+      setUploadedEntries(parsed);
+      setUploadedFileName(file.name);
+      toast.success(`Loaded ${parsed.length} learner${parsed.length === 1 ? '' : 's'} from ${file.name}`);
+    } catch (err) {
+      setUploadedEntries([]);
+      setUploadedFileName('');
+      setUploadError(err?.message || 'Could not read the uploaded spreadsheet.');
+    } finally {
+      setIsParsingUpload(false);
+    }
+  };
+
+  const handleConfirmImportModal = () => {
+    const { newEntries, matchingExisting } = importClassification;
+    let updatedExistingCount = 0;
+
+    if (fillMissingExisting && matchingExisting.length > 0) {
+      const matchByName = new Map(matchingExisting.map((m) => [m.name, m]));
+      setEnrolledRows((prev) =>
+        prev.map((row) => {
+          const hit = matchByName.get(normalizeStudentName(row.name));
+          if (!hit) return row;
+          let changed = false;
+          const next = { ...row };
+          if (normalizeGender(row.gender) === 'U' && hit.gender !== 'U') {
+            next.gender = hit.gender;
+            changed = true;
+          }
+          if (!normalizeDateOfBirth(row.dateOfBirth) && hit.dateOfBirth) {
+            next.dateOfBirth = hit.dateOfBirth;
+            changed = true;
+          }
+          if (!String(row.parentName || '').trim() && hit.parentName) {
+            next.parentName = hit.parentName;
+            changed = true;
+          }
+          if (!String(row.parentPhone || '').trim() && hit.parentPhone) {
+            next.parentPhone = hit.parentPhone;
+            changed = true;
+          }
+          if (changed) updatedExistingCount += 1;
+          return next;
+        })
+      );
+    }
+
+    if (newEntries.length === 0 && updatedExistingCount === 0) {
+      toast('All listed learners are already on this roster with no new details to fill.');
+      return;
+    }
+
     setSearchQuery('');
     setGenderFilter('ALL');
-    insertParsedEntriesAtDraft(parsedModalPreview, null);
+    if (newEntries.length > 0) {
+      insertParsedEntriesAtDraft(newEntries, null);
+    }
     setPasteText('');
+    setUploadedEntries([]);
+    setUploadedFileName('');
+    setUploadError('');
     setPasteModalOpen(false);
-    toast.success(`Added ${parsedModalPreview.length} learners into the table — tap Save to sort A–Z`);
+
+    const parts = [];
+    if (newEntries.length > 0) parts.push(`added ${newEntries.length} new learner${newEntries.length === 1 ? '' : 's'}`);
+    if (updatedExistingCount > 0) parts.push(`filled missing details for ${updatedExistingCount} existing`);
+    toast.success(`Imported: ${parts.join(' and ')} — tap Save to commit & sort A–Z`);
   };
 
   // --- Toolbar shortcuts ---
@@ -1037,11 +1138,15 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
             {!isReadOnly && (
               <button
                 type="button"
-                onClick={() => setPasteModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 active:scale-95 transition-all touch-manipulation"
+                onClick={() => {
+                  setImportTab('paste');
+                  setUploadError('');
+                  setPasteModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 active:scale-95 transition-all touch-manipulation"
               >
-                <ClipboardList className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-                Paste List
+                <Upload className="w-3.5 h-3.5" />
+                Import / Paste
               </button>
             )}
 
@@ -1160,9 +1265,22 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
       </div>
 
       {isReadOnly && (
-        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-amber-800 dark:text-amber-300 font-medium flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          Archived term is read-only. Switch to the active term to make edits.
+        <div className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium flex items-center gap-2 border ${
+          readOnlyReason === 'locked'
+            ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-900/50 text-rose-800 dark:text-rose-200'
+            : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-900/50 text-amber-800 dark:text-amber-300'
+        }`}>
+          {readOnlyReason === 'locked' ? (
+            <>
+              <Lock className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+              This term is locked by the Headteacher. Roster edits are disabled until unlocked.
+            </>
+          ) : (
+            <>
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              Archived term is read-only. Switch to the active term to make edits.
+            </>
+          )}
         </div>
       )}
 
@@ -1477,51 +1595,194 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
         </div>
       )}
 
-      {/* Multi-Line Paste Modal */}
+      {/* Bulk Roster Paste & Excel/CSV Import Modal */}
       {pasteModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setPasteModalOpen(false)}
         >
           <div
-            className="glass-card bg-white dark:bg-[#0c0c0f] w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5"
+            className="glass-card bg-white dark:bg-[#0c0c0f] w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Paste Class List</h3>
+                <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                  Bulk Roster Import (Paste or Excel / CSV)
+                </h3>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  One learner per line; optional M/F tags detected automatically.
+                  Paste names from WhatsApp/Excel or upload an <strong>.xlsx / .csv</strong> sheet. Supports Gender, DOB, Parent Name, and Phone automatically.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPasteModalOpen(false)}
                 className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                aria-label="Close paste dialog"
+                aria-label="Close import dialog"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <textarea
-              rows={7}
-              value={pasteText}
-              onChange={(e) => setPasteText(e.target.value)}
-              placeholder={'1. ADZORLI PRINCE - M\n2. AGBEKO MARY - F\n3. AMENYO JOYCE'}
-              className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] focus:bg-white dark:focus:bg-[#09090b] focus:ring-1 focus:ring-zinc-400 dark:focus:ring-zinc-600 outline-none text-base sm:text-sm font-medium text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600"
-              autoFocus
-            />
+            {/* Mode Tabs */}
+            <div className="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-900 p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setImportTab('paste')}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-bold transition-colors ${
+                  importTab === 'paste'
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                    : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                Paste List / Table
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportTab('file')}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-bold transition-colors ${
+                  importTab === 'file'
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                    : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Upload Excel / CSV
+              </button>
+            </div>
+
+            {importTab === 'paste' ? (
+              <textarea
+                rows={7}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder={
+                  'Plain list:\n1. ADZORLI PRINCE - M\n2. AGBEKO MARY - F\n\nOr Excel / CSV columns:\nLearner Name, Gender, DOB, Parent Name, Parent Phone\nABUSA BLESS, F, 2014-05-12, Mr. Abusa, 0244123456'
+                }
+                className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#09090b] focus:bg-white dark:focus:bg-[#09090b] focus:ring-1 focus:ring-emerald-500 outline-none text-sm font-medium text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600"
+                autoFocus
+              />
+            ) : (
+              <div className="space-y-3">
+                <input
+                  ref={rosterFileInputRef}
+                  type="file"
+                  accept=".xlsx,.csv,.tsv,.txt"
+                  onChange={handleRosterFileSelected}
+                  className="hidden"
+                />
+                <div className="border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-5 text-center space-y-2.5 bg-zinc-50/60 dark:bg-zinc-900/40">
+                  <FileSpreadsheet className="w-8 h-8 mx-auto text-emerald-600 dark:text-emerald-400" />
+                  <div className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+                    {uploadedFileName
+                      ? `Loaded: ${uploadedFileName}`
+                      : 'Choose an Excel (.xlsx) or CSV (.csv) class list'}
+                  </div>
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={isParsingUpload}
+                      onClick={() => rosterFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+                    >
+                      {isParsingUpload ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                      {uploadedFileName ? 'Choose Another File' : 'Select Excel / CSV File'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadRosterImportTemplate(metadata?.classLevel || metadata?.className || 'Class')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Excel Template
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Columns detected automatically: Learner Name (or Surname + First Name), Gender, DOB, Parent Name, Parent Phone.
+                  </p>
+                </div>
+                {uploadError && (
+                  <div className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-lg px-3 py-2 font-medium">
+                    {uploadError}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Classification & Preview Table */}
+            {activeImportRawEntries.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center flex-wrap gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
+                      +{importClassification.newEntries.length} New
+                    </span>
+                    {importClassification.matchingExisting.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold">
+                        {importClassification.matchingExisting.length} Already Enrolled
+                      </span>
+                    )}
+                    {importClassification.inBatchDuplicateCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold">
+                        {importClassification.inBatchDuplicateCount} Duplicate skipped
+                      </span>
+                    )}
+                  </div>
+                  {importClassification.matchingExisting.length > 0 && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={fillMissingExisting}
+                        onChange={(e) => setFillMissingExisting(e.target.checked)}
+                        className="rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      Fill missing Sex/DOB/Parent info on existing learners
+                    </label>
+                  )}
+                </div>
+
+                <div className="max-h-40 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded-lg">
+                  <table className="w-full text-[11px] text-left">
+                    <thead className="sticky top-0 bg-zinc-100 dark:bg-zinc-900 text-zinc-500 uppercase font-bold">
+                      <tr>
+                        <th className="px-2.5 py-1.5">Name</th>
+                        <th className="px-2 py-1.5">Sex</th>
+                        <th className="px-2 py-1.5">Parent</th>
+                        <th className="px-2 py-1.5">Phone</th>
+                        <th className="px-2 py-1.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                      {[...importClassification.newEntries.map((x) => ({ ...x, _isNew: true })), ...importClassification.matchingExisting.map((x) => ({ ...x, _isNew: false }))]
+                        .slice(0, 30)
+                        .map((row, i) => (
+                          <tr key={`${row.name}-${i}`} className="text-zinc-700 dark:text-zinc-300">
+                            <td className="px-2.5 py-1 font-semibold">{row.name}</td>
+                            <td className="px-2 py-1">{row.gender === 'U' ? '—' : row.gender}</td>
+                            <td className="px-2 py-1 truncate max-w-[120px]">{row.parentName || '—'}</td>
+                            <td className="px-2 py-1 font-mono">{row.parentPhone || '—'}</td>
+                            <td className="px-2 py-1">
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${row._isNew ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'}`}>
+                                {row._isNew ? 'New' : 'Existing'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                  {importClassification.newEntries.length + importClassification.matchingExisting.length > 30 && (
+                    <div className="text-center py-1 text-[10px] text-zinc-400 bg-zinc-50 dark:bg-zinc-900/50">
+                      Showing first 30 of {importClassification.newEntries.length + importClassification.matchingExisting.length} rows...
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 pt-1">
               <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                {parsedModalPreview.length > 0 ? (
-                  <span className="text-emerald-600 dark:text-emerald-400">
-                    {parsedModalPreview.length} learner{parsedModalPreview.length === 1 ? '' : 's'} detected
-                  </span>
-                ) : (
-                  'Ready to paste'
-                )}
+                Existing grades are always preserved safely on import.
               </div>
 
               <div className="flex items-center gap-2">
@@ -1534,11 +1795,14 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false }) =>
                 </button>
                 <button
                   type="button"
-                  disabled={parsedModalPreview.length === 0}
-                  onClick={handleConfirmPasteModal}
-                  className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-45 disabled:cursor-not-allowed touch-manipulation"
+                  disabled={
+                    importClassification.newEntries.length === 0 &&
+                    !(fillMissingExisting && importClassification.matchingExisting.length > 0)
+                  }
+                  onClick={handleConfirmImportModal}
+                  className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed touch-manipulation shadow-sm"
                 >
-                  Add {parsedModalPreview.length > 0 ? parsedModalPreview.length : ''} Rows
+                  Import {importClassification.newEntries.length > 0 ? `${importClassification.newEntries.length} New` : 'Updates'}
                 </button>
               </div>
             </div>

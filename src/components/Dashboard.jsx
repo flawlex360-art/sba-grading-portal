@@ -8,7 +8,7 @@ import {
   sanitizeWholeNumberInput,
 } from '../utils/schoolDataHandlers';
 
-export default function Dashboard({ metadata, institution, onSave, onStartNewYear, onExportYearlyData, students, computedResults, teacherSubjects, isReadOnly, viewingTerm }) {
+export default function Dashboard({ metadata, institution, onSave, onStartNewYear, onExportYearlyData, students, computedResults, teacherSubjects, isReadOnly, readOnlyReason = null, viewingTerm }) {
   const normalizeEditableMeta = (meta) => ({
     ...(meta || {}),
     teacherName: isPlaceholderTeacherName(meta?.teacherName) ? '' : (meta?.teacherName || ''),
@@ -183,7 +183,15 @@ export default function Dashboard({ metadata, institution, onSave, onStartNewYea
         <div className="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-4 mb-6 relative">
           {isReadOnly && (
             <div className="absolute top-0 right-0">
-              <span className="bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-400 px-3 py-1 text-xs font-bold rounded-lg border border-amber-300 dark:border-amber-700">Archived Term: {viewingTerm} (Read-Only)</span>
+              <span className={`px-3 py-1 text-xs font-bold rounded-lg border ${
+                readOnlyReason === 'locked'
+                  ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-700'
+                  : 'bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-400 border-amber-300 dark:border-amber-700'
+              }`}>
+                {readOnlyReason === 'locked'
+                  ? `${viewingTerm} Locked by Headteacher`
+                  : `Archived Term: ${viewingTerm} (Read-Only)`}
+              </span>
             </div>
           )}
           <Calendar className="w-5 h-5 text-blue-500" />

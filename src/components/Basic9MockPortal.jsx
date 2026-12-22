@@ -237,19 +237,41 @@ export default function Basic9MockPortal({
       }
     }
     loadMockDoc();
+    const handleBeforeUnload = (e) => {
+      if (saveTimerRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
       active = false;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+        if (mockDocUid && db && latestDataRef.current) {
+          setDoc(
+            doc(db, 'schools', mockDocUid),
+            {
+              ...latestDataRef.current,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+      }
     };
   }, [mockDocUid, institution?.id]);
 
-  // Persist helper with debounce
+  // Persist helper with 1.8s batch debounce to keep Firestore writes low
   const commitPortalSave = useCallback(
     async (dataToSave, { immediate = false } = {}) => {
       latestDataRef.current = dataToSave;
       if (!mockDocUid || !db) return;
 
       const doWrite = async () => {
+        saveTimerRef.current = null;
         setSaveState('saving');
         try {
           await setDoc(
@@ -272,8 +294,8 @@ export default function Basic9MockPortal({
       if (immediate) {
         await doWrite();
       } else {
-        setSaveState('saving');
-        saveTimerRef.current = setTimeout(doWrite, 550);
+        setSaveState('pending');
+        saveTimerRef.current = setTimeout(doWrite, 1800);
       }
     },
     [mockDocUid]
@@ -281,12 +303,13 @@ export default function Basic9MockPortal({
 
   const mutatePortal = useCallback(
     (updater, { immediate = false } = {}) => {
-      setPortalData((prev) => {
-        if (!prev) return prev;
-        const next = typeof updater === 'function' ? updater(prev) : updater;
-        commitPortalSave(next, { immediate });
-        return next;
-      });
+      const base = latestDataRef.current;
+      if (!base) return;
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      if (!next) return;
+      latestDataRef.current = next;
+      setPortalData(next);
+      commitPortalSave(next, { immediate });
     },
     [commitPortalSave]
   );
@@ -1183,24 +1206,40 @@ export default function Basic9MockPortal({
           <span className="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold tabular-nums">
             Pass (6–30): {analysis.overview.pass6to30Rate}% ({analysis.overview.pass6to30Count}/{analysis.overview.sat})
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 font-semibold">
-            {saveState === 'saving' ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin" />
-                Saving
-              </>
-            ) : saveState === 'error' ? (
-              <>
-                <AlertTriangle className="w-3 h-3 text-rose-500" />
-                Retry
-              </>
-            ) : (
-              <>
-                <Check className="w-3 h-3 text-emerald-600" />
-                Synced
-              </>
-            )}
-          </span>
+          {saveState === 'error' ? (
+            <button
+              type="button"
+              onClick={() => latestDataRef.current && commitPortalSave(latestDataRef.current, { immediate: true })}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 font-bold hover:bg-rose-200 transition-colors"
+              title="Click to retry saving changes"
+            >
+              <AlertTriangle className="w-3 h-3 text-rose-600" />
+              Retry Save
+            </button>
+          ) : saveState === 'pending' ? (
+            <button
+              type="button"
+              onClick={() => latestDataRef.current && commitPortalSave(latestDataRef.current, { immediate: true })}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-semibold hover:bg-amber-100 transition-colors"
+              title="Click to save immediately"
+            >
+              Pending • Save
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 font-semibold">
+              {saveState === 'saving' ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Saving
+                </>
+              ) : (
+                <>
+                  <Check className="w-3 h-3 text-emerald-600" />
+                  Synced
+                </>
+              )}
+            </span>
+          )}
         </div>
       </div>
 

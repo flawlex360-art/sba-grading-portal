@@ -11,6 +11,15 @@ import {
   maskApiKey,
   normalizeSmsSenderId,
 } from './mnotifyHelpers.js';
+import { getAuthIdToken } from './firebase.js';
+
+async function buildSmsAuthHeaders(extra = {}) {
+  const token = await getAuthIdToken().catch(() => '');
+  return {
+    ...extra,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
 
 export {
   DEFAULT_MNOTIFY_SENDER_ID,
@@ -327,7 +336,8 @@ export async function checkSmsServerStatus(institutionId = '') {
   try {
     const cleanId = String(institutionId || '').trim();
     const qs = cleanId ? `?institutionId=${encodeURIComponent(cleanId)}` : '';
-    const res = await fetch(`/api/send-sms${qs}`, { method: 'GET' });
+    const headers = await buildSmsAuthHeaders();
+    const res = await fetch(`/api/send-sms${qs}`, { method: 'GET', headers });
     if (!res.ok) return null;
     const contentType = res.headers?.get?.('content-type') || '';
     if (contentType && !contentType.includes('application/json')) return null;
@@ -349,9 +359,10 @@ export async function verifySchoolSmsGateway({
   const cleanSender = normalizeSmsSenderId(senderId);
 
   try {
+    const headers = await buildSmsAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/send-sms', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         action: 'verify',
         institutionId: String(institutionId || '').trim(),
@@ -556,9 +567,10 @@ export async function dispatchParentSmsBatch({
 
     if (provider === 'mnotify') {
       try {
+        const headers = await buildSmsAuthHeaders({ 'Content-Type': 'application/json' });
         const proxyRes = await fetch('/api/send-sms', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             institutionId: resolvedInstId,
             provider,
