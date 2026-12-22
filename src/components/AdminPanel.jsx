@@ -439,7 +439,6 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               fetching={teachersLoading}
               institution={institution}
               onSaveTermDefaults={handleSaveSchoolTermDefaults}
-              onToggleTermLock={handleToggleTermLock}
               onOpenSubjectManagement={(teacher) => {
                 setEditingSubjectTeacherId(teacher.uid);
                 setAdminTab('subjects');
@@ -539,7 +538,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
 }
 
 
-function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onToggleTermLock, onOpenSubjectManagement }) {
+function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, onSaveTermDefaults, onOpenSubjectManagement }) {
   const disabledSubjectKeys = getInstitutionDisabledSubjectKeys(institution);
   const buildSnapshotFromInstitution = (inst) => {
     const instDays = Number(inst?.timesOpen);
@@ -1248,42 +1247,6 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
               />
             </div>
           </div>
-
-          {/* Headteacher Term Marks Lock Control */}
-          {typeof onToggleTermLock === 'function' && (() => {
-            const curTerm = institution?.activeTerm || 'Term 1';
-            const locked = isTermLocked(institution, curTerm);
-            return (
-              <div className={`mt-4 pt-3.5 border-t border-zinc-200 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg ${locked ? 'bg-rose-50/70 dark:bg-rose-950/20 p-3 -mx-1 border border-rose-200 dark:border-rose-900/60' : ''}`}>
-                <div className="flex items-start gap-2.5">
-                  {locked ? (
-                    <Lock className="w-4 h-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
-                  ) : (
-                    <Unlock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
-                  )}
-                  <div>
-                    <div className="text-xs font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-                      <span>{curTerm} Marks Lock</span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${locked ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'}`}>
-                        {locked ? 'Locked' : 'Open'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleTermLock(curTerm)}
-                  className={`shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all shadow-sm ${
-                    locked
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                      : 'bg-rose-600 hover:bg-rose-700 text-white'
-                  }`}
-                >
-                  {locked ? <><Unlock className="w-3.5 h-3.5" /> Unlock {curTerm}</> : <><Lock className="w-3.5 h-3.5" /> Lock {curTerm} Marks</>}
-                </button>
-              </div>
-            );
-          })()}
         </div>
       )}
 
