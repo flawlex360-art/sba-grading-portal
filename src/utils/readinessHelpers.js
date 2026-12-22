@@ -16,8 +16,18 @@ const LEVEL_SORT_ORDER = {
   [SCHOOL_LEVELS.JHS]: 3,
 };
 
+function isAbsentEntry(g) {
+  if (!g || typeof g !== 'object') return false;
+  return Boolean(
+    g.examAbsent ||
+    g.isAbsent ||
+    (typeof g.exams === 'string' && /^(a|ab|abs)$/i.test(g.exams.trim()))
+  );
+}
+
 function hasNumericSubjectEntry(g) {
   if (!g || typeof g !== 'object') return false;
+  if (isAbsentEntry(g)) return true;
   return (
     Number(g.gw1 ?? g.test1 ?? 0) > 0 ||
     Number(g.test ?? g.groupWork ?? 0) > 0 ||
@@ -29,6 +39,7 @@ function hasNumericSubjectEntry(g) {
 
 function hasKgAreaEntry(g) {
   if (!g || typeof g !== 'object') return false;
+  if (isAbsentEntry(g)) return true;
   if (normalizeKgRatingCode(g.rating || g.grade)) return true;
   return Boolean(deriveKgAreaRatingFromIndicators(g.indicators));
 }
@@ -111,11 +122,17 @@ export function computeSchoolTermReadiness({
       };
     }
 
+    const absentLearnerSnSet = new Set();
     const subjectsDetail = teacherSubjects.map((sub) => {
       const subGrades = grades[sub.key] || grades[sub.name] || {};
       let learnersEntered = 0;
+      let absentCount = 0;
       for (const st of students) {
         const entry = subGrades[st.sn] ?? subGrades[String(st.sn)];
+        if (isAbsentEntry(entry)) {
+          absentCount += 1;
+          absentLearnerSnSet.add(st.sn);
+        }
         if (isKg ? hasKgAreaEntry(entry) : hasNumericSubjectEntry(entry)) {
           learnersEntered += 1;
         }
@@ -133,6 +150,7 @@ export function computeSchoolTermReadiness({
         key: sub.key,
         name: sub.name,
         learnersEntered,
+        absentCount,
         studentCount: students.length,
         status,
         subjectTeacherName,
@@ -168,6 +186,7 @@ export function computeSchoolTermReadiness({
       teacherName: cls.name || cls.schoolData?.metadata?.teacherName || 'Unassigned',
       level,
       studentCount: students.length,
+      absentLearnersCount: absentLearnerSnSet.size,
       status,
       enteredSubjectsCount,
       completeSubjectsCount,

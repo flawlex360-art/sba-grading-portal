@@ -332,7 +332,8 @@ export function prepareTermlyArchiveModel({
       const scaledSba = Math.round((Number(res.scaledSba) || 0) * 10) / 10;
       const scaledExam = Math.round((Number(res.scaledExam) || 0) * 10) / 10;
       const total = Math.round((Number(res.total) || 0) * 10) / 10;
-      const isRecorded = total > 0 || scaledSba > 0 || scaledExam > 0;
+      const examAbsent = Boolean(res.examAbsent);
+      const isRecorded = total > 0 || scaledSba > 0 || scaledExam > 0 || examAbsent;
       const parsedGrade = Number.parseInt(String(res.grade ?? '').trim(), 10);
       const numericGrade = isRecorded
         ? Number.isInteger(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 9
@@ -346,16 +347,30 @@ export function prepareTermlyArchiveModel({
         totalScoreSum += total;
       }
 
+      const displayGrade =
+        examAbsent && scaledSba <= 0
+          ? 'ABS'
+          : numericGrade !== null
+            ? String(numericGrade)
+            : '—';
+
       cells[sub.key] = {
         scaledSba,
         scaledExam,
         total,
-        grade: numericGrade !== null ? String(numericGrade) : '—',
+        examAbsent,
+        grade: displayGrade,
         numericGrade,
         isRecorded,
         isBestSix: false,
-        topText: isRecorded ? `${formatScore1(total)} (${numericGrade})` : '—',
-        subText: isRecorded ? `${formatScore1(scaledSba)} / ${formatScore1(scaledExam)}` : '',
+        topText: isRecorded
+          ? examAbsent && scaledSba <= 0
+            ? 'ABS'
+            : `${formatScore1(total)} (${displayGrade})`
+          : '—',
+        subText: isRecorded
+          ? `${formatScore1(scaledSba)} / ${examAbsent ? 'ABS' : formatScore1(scaledExam)}`
+          : '',
       };
     });
 

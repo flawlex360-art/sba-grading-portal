@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Save, FileSpreadsheet, Check, Lock, AlertTriangle, CloudOff, Loader2 } from 'lucide-react';
+import { Save, FileSpreadsheet, Check, Lock, AlertTriangle, CloudOff, Loader2, UserX } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { calculateGrade, getOrdinalSuffix, calculateStudentSubjectScores } from '../utils/calculations';
+import { getOrdinalSuffix, calculateStudentSubjectScores } from '../utils/calculations';
+import ExamAbsenteesModal from './ExamAbsenteesModal';
 import {
   getNextCellOnKeyDown,
   getCellInputKey,
@@ -9,6 +10,7 @@ import {
   shouldSyncGradesFromStore,
   formatGradesForSave,
   validateGradebookScoreInput,
+  isExamAbsentValue,
 } from '../utils/gradebookNavigation';
 
 const EMPTY_GRADES_STORE = {};
@@ -25,7 +27,17 @@ const DEFAULT_JHS_TABS = [
   { name: "Creative Arts & Design", key: "C. ARTS" }
 ];
 
-export default function Gradebook({ students, gradesStore, initialGrades, onSave, teacherSubjects, isReadOnly, readOnlyReason = null }) {
+export default function Gradebook({
+  students,
+  gradesStore,
+  initialGrades,
+  onSave,
+  onSaveMultipleSubjects,
+  isSubjectTeacherMode = false,
+  teacherSubjects,
+  isReadOnly,
+  readOnlyReason = null,
+}) {
   const SUBJECT_TABS = teacherSubjects && teacherSubjects.length > 0 ? teacherSubjects : DEFAULT_JHS_TABS;
   const resolvedGradesStore = gradesStore ?? initialGrades ?? EMPTY_GRADES_STORE;
   const [activeTab, setActiveTab] = useState(SUBJECT_TABS[0]);
@@ -34,6 +46,7 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [syncIndicator, setSyncIndicator] = useState('idle'); // 'idle' | 'pending' | 'saving' | 'saved' | 'offline' | 'error'
   const [activeRow, setActiveRow] = useState(null);
+  const [absenteesModalOpen, setAbsenteesModalOpen] = useState(false);
   
   const isDirtyRef = useRef(false);
   const localGradesRef = useRef({});
@@ -96,12 +109,14 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
     const hydratedGrades = {};
     students.forEach(s => {
       const g = currentSubGrades[s.sn] || { gw1: '', test: '', gw2: '', proj: '', exams: '' };
+      const isAbs = Boolean(g.examAbsent || g.isAbsent || isExamAbsentValue(g.exams));
       hydratedGrades[s.sn] = {
         gw1: g.gw1 !== undefined ? g.gw1 : '',
         test: g.test !== undefined ? g.test : '',
         gw2: g.gw2 !== undefined ? g.gw2 : '',
         proj: g.proj !== undefined ? g.proj : '',
-        exams: g.exams !== undefined ? g.exams : ''
+        exams: isAbs ? 'ABS' : (g.exams !== undefined ? g.exams : ''),
+        examAbsent: isAbs,
       };
     });
     localGradesRef.current = hydratedGrades;
@@ -130,7 +145,20 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
   }, []);
 
   const handleInputChange = (sn, field, val) => {
-    const validation = validateGradebookScoreInput(field, val);
+    // Allow seamless backspacing off 'ABS' -> '' or typing a digit directly while 'ABS' is displayed
+    let candidateVal = val;
+    if (field === 'exams') {
+      const prevVal = String(localGradesRef.current?.[sn]?.exams ?? '');
+      if (prevVal === 'ABS') {
+        if (val === 'AB' || val === 'A' || val === '') {
+          candidateVal = '';
+        } else if (/^ABS\d+$/.test(val)) {
+          candidateVal = val.slice(3);
+        }
+      }
+    }
+
+    const validation = validateGradebookScoreInput(field, candidateVal);
     if (!validation.valid) {
       toast.error(validation.message, {
         id: validation.reason === 'non-numeric' ? 'gradebook-non-numeric' : 'gradebook-out-of-range',
@@ -139,16 +167,21 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
       return;
     }
 
+    const finalVal = validation.normalizedValue ?? candidateVal;
+    const isAbs = field === 'exams' ? Boolean(validation.isAbsent) : undefined;
+
     isDirtyRef.current = true;
     editVersionRef.current += 1;
     setSaveSuccess(false);
     setSyncIndicator('pending');
     setLocalGrades(prev => {
+      const prevRow = prev[sn] || {};
       const next = {
         ...prev,
         [sn]: {
-          ...prev[sn],
-          [field]: val // keep raw string in state so user can type decimals/backspace
+          ...prevRow,
+          [field]: finalVal,
+          ...(field === 'exams' ? { examAbsent: isAbs } : {}),
         }
       };
       localGradesRef.current = next;
@@ -277,9 +310,9 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
   // Perform client-side calculations for real-time presentation
   const calculatedRows = students.map(s => {
     const g = localGrades[s.sn] || { gw1: '', test: '', gw2: '', proj: '', exams: '' };
-    
-    const scores = calculateStudentSubjectScores(g.gw1, g.test, g.gw2, g.proj, g.exams);
-    
+    const examAbsent = Boolean(g.examAbsent || isExamAbsentValue(g.exams));
+    const scores = calculateStudentSubjectScores(g.gw1, g.test, g.gw2, g.proj, g.exams, { examAbsent });
+
     return {
       sn: s.sn,
       name: s.name,
@@ -287,13 +320,86 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
       test: g.test,
       gw2: g.gw2,
       proj: g.proj,
-      exams: g.exams,
+      exams: examAbsent ? 'ABS' : g.exams,
+      examAbsent,
       sbaTotal: scores.sbaTotal,
       scaledSba: scores.scaledSba,
       scaledExam: scores.scaledExam,
-      overallTotal: scores.overallTotal
+      overallTotal: scores.overallTotal,
+      grade: scores.grade,
+      remark: scores.remark,
     };
   });
+
+  const currentSubjectAbsentSns = new Set(
+    calculatedRows.filter((r) => r.examAbsent).map((r) => r.sn)
+  );
+
+  const allSubjectsAbsentSns = new Set(
+    students
+      .filter((s) =>
+        SUBJECT_TABS.length > 0 &&
+        SUBJECT_TABS.every((tab) => {
+          const map = tab.key === activeTab.key ? localGrades : (resolvedGradesStore[tab.key] || {});
+          const entry = map?.[s.sn];
+          return Boolean(entry?.examAbsent || entry?.isAbsent || isExamAbsentValue(entry?.exams));
+        })
+      )
+      .map((s) => s.sn)
+  );
+
+  const handleApplyAbsentees = async ({ scope, absentSns }) => {
+    if (isReadOnly) return;
+    const absentSet = new Set(absentSns);
+
+    const nextLocal = { ...localGradesRef.current };
+    students.forEach((s) => {
+      const prevRow = nextLocal[s.sn] || { gw1: '', test: '', gw2: '', proj: '', exams: '' };
+      if (absentSet.has(s.sn)) {
+        nextLocal[s.sn] = { ...prevRow, exams: 'ABS', examAbsent: true };
+      } else if (prevRow.examAbsent || isExamAbsentValue(prevRow.exams)) {
+        nextLocal[s.sn] = { ...prevRow, exams: '', examAbsent: false };
+      }
+    });
+    localGradesRef.current = nextLocal;
+    setLocalGrades(nextLocal);
+
+    if (scope === 'all' && !isSubjectTeacherMode && typeof onSaveMultipleSubjects === 'function') {
+      const batchPayload = {};
+      SUBJECT_TABS.forEach((tab) => {
+        const sourceMap = tab.key === activeTab.key ? nextLocal : (resolvedGradesStore[tab.key] || {});
+        const updatedMap = {};
+        students.forEach((s) => {
+          const prevRow = sourceMap[s.sn] || { gw1: 0, test: 0, gw2: 0, proj: 0, exams: 0 };
+          if (absentSet.has(s.sn)) {
+            updatedMap[s.sn] = { ...prevRow, exams: 'ABS', examAbsent: true };
+          } else if (prevRow.examAbsent || prevRow.isAbsent || isExamAbsentValue(prevRow.exams)) {
+            updatedMap[s.sn] = { ...prevRow, exams: 0, examAbsent: false };
+          } else {
+            updatedMap[s.sn] = prevRow;
+          }
+        });
+        batchPayload[tab.key] = formatGradesForSave(updatedMap);
+      });
+
+      clearPendingAutoSave();
+      isDirtyRef.current = false;
+      setSyncIndicator('saving');
+      const res = await onSaveMultipleSubjects(batchPayload);
+      setSyncIndicator(res?.ok ? 'saved' : res?.offline ? 'offline' : 'error');
+      if (res?.ok) {
+        toast.success(`Updated exam absentees across all ${SUBJECT_TABS.length} subjects.`);
+      }
+      return;
+    }
+
+    isDirtyRef.current = true;
+    editVersionRef.current += 1;
+    const res = await saveCurrentGrades(activeTab.key, nextLocal);
+    if (res?.ok) {
+      toast.success(`Updated exam absentees for ${activeTab.name}.`);
+    }
+  };
 
   // Calculate ranks in real-time
   const sortedByScore = [...calculatedRows].sort((a, b) => b.overallTotal - a.overallTotal);
@@ -399,10 +505,25 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
                 ? (readOnlyReason === 'locked'
                     ? "Marks for this term are locked by the Headteacher. Ask your Headteacher to unlock if a correction is needed."
                     : "This term is archived and cannot be edited. Click a learner to highlight their row.")
-                : "Calculations update in real time and batch-save automatically. Use Enter or arrow keys to move between scores."}
+                : "Calculations update in real time and batch-save automatically. Type 'A' in Exam or use Absentees to mark exam absentees."}
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {!isReadOnly && onSave && students.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAbsenteesModalOpen(true)}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                  currentSubjectAbsentSns.size > 0
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800 hover:bg-amber-100'
+                    : 'bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800'
+                }`}
+                title="Mark learners absent for this exam (or all subjects)"
+              >
+                <UserX className="w-3.5 h-3.5" />
+                <span>Absentees{currentSubjectAbsentSns.size > 0 ? ` (${currentSubjectAbsentSns.size})` : ''}</span>
+              </button>
+            )}
             <button
               onClick={handleSave}
               disabled={isSaving || students.length === 0 || saveSuccess || isReadOnly}
@@ -452,9 +573,8 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/50">
               {calculatedRows.map((row, rowIdx) => {
-                const { grade, remark } = calculateStudentSubjectScores(
-                  row.gw1, row.test, row.gw2, row.proj, row.exams
-                );
+                const grade = row.grade;
+                const remark = row.remark;
                 const rank = ranksMap[row.sn];
                 const isSelected = activeRow === row.sn;
                 const enterHint = rowIdx === calculatedRows.length - 1 ? 'done' : 'next';
@@ -577,16 +697,25 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
                         onChange={(e) => handleInputChange(row.sn, 'exams', e.target.value)}
                         onBlur={handleBlur}
                         disabled={isReadOnly}
-                        className="w-14 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono font-bold text-blue-600 dark:text-blue-400 disabled:opacity-50"
+                        className={`w-14 text-center bg-transparent border-0 focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-blue-500/80 rounded p-1 font-mono font-bold disabled:opacity-50 ${
+                          row.examAbsent
+                            ? 'text-amber-700 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/30'
+                            : 'text-blue-600 dark:text-blue-400'
+                        }`}
                       />
                     </td>
                     <td className="px-3 py-2 font-mono text-zinc-600 dark:text-zinc-400">
-                      {Math.round(row.scaledExam * 10) / 10}
+                      {row.examAbsent ? (
+                        <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400">ABS</span>
+                      ) : (
+                        Math.round(row.scaledExam * 10) / 10
+                      )}
                     </td>
                     <td className="px-3 py-2 font-mono font-bold text-zinc-950 dark:text-zinc-50">
                       {Math.round(row.overallTotal * 10) / 10}
                     </td>
                     <td className={`px-3 py-2 font-bold ${
+                      grade === 'ABS' ? 'text-amber-700 dark:text-amber-400' :
                       ['1', '2', '3'].includes(grade) ? 'text-emerald-600 dark:text-emerald-400' :
                       ['4', '5'].includes(grade) ? 'text-blue-500' :
                       grade === '6' ? 'text-yellow-600 dark:text-yellow-400' :
@@ -614,6 +743,19 @@ export default function Gradebook({ students, gradesStore, initialGrades, onSave
           </table>
         </div>
       </div>
+
+      <ExamAbsenteesModal
+        isOpen={absenteesModalOpen}
+        onClose={() => setAbsenteesModalOpen(false)}
+        students={students}
+        activeSubjectName={activeTab.name}
+        currentSubjectAbsentSns={currentSubjectAbsentSns}
+        allSubjectsAbsentSns={allSubjectsAbsentSns}
+        canApplyAllSubjects={!isSubjectTeacherMode && SUBJECT_TABS.length > 1 && typeof onSaveMultipleSubjects === 'function'}
+        subjectCount={SUBJECT_TABS.length}
+        onApply={handleApplyAbsentees}
+        itemLabel="subject"
+      />
     </div>
   );
 }

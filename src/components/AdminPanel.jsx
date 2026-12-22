@@ -3359,9 +3359,12 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
                     No learners added for {readiness.termKey} yet.
                   </p>
                 ) : rc.missingSubjects.length === 0 && rc.partialSubjects.length === 0 ? (
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1 flex-wrap">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    All {rc.totalSubjectsCount} subjects entered for all {rc.studentCount} learners.
+                    <span>
+                      All {rc.totalSubjectsCount} subjects entered for all {rc.studentCount} learners
+                      {rc.absentLearnersCount > 0 ? ` (${rc.absentLearnersCount} exam absent)` : ''}.
+                    </span>
                   </p>
                 ) : (
                   <div className="space-y-1.5">

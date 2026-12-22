@@ -44,19 +44,28 @@ export function calculateGrade(total, config = { formula: 'default' }) {
  * Centralized function to calculate a student's subject scores.
  * Computes SBA totals, exams scaling, overall totals, and grades.
  */
-export function calculateStudentSubjectScores(gw1, test, gw2, proj, exams) {
+export function calculateStudentSubjectScores(gw1, test, gw2, proj, exams, options = {}) {
   const pGw1 = parseFloat(gw1) || 0;
   const pTest = parseFloat(test) || 0;
   const pGw2 = parseFloat(gw2) || 0;
   const pProj = parseFloat(proj) || 0;
-  const pExams = parseFloat(exams) || 0;
+  const examAbsent = Boolean(
+    options?.examAbsent ||
+    options?.isAbsent ||
+    (typeof exams === 'string' && /^(a|ab|abs)$/i.test(exams.trim()))
+  );
+  const pExams = examAbsent ? 0 : (parseFloat(exams) || 0);
 
   const sbaTotal = pGw1 + pTest + pGw2 + pProj;
   const scaledSba = (sbaTotal / 100) * 50;
   const scaledExam = pExams * 0.5;
   const overallTotal = scaledSba + scaledExam;
 
-  const { grade, remark } = calculateGrade(overallTotal);
+  // Keep earned SBA marks & grade normally when SBA > 0; show ABS / Absent only when no SBA & examAbsent
+  const { grade, remark } =
+    examAbsent && scaledSba <= 0
+      ? { grade: 'ABS', remark: 'Absent' }
+      : calculateGrade(overallTotal);
 
   return {
     sbaTotal,
@@ -64,7 +73,8 @@ export function calculateStudentSubjectScores(gw1, test, gw2, proj, exams) {
     scaledExam,
     overallTotal,
     grade,
-    remark
+    remark,
+    examAbsent,
   };
 }
 
@@ -90,6 +100,7 @@ export function computeKgClassResults(students, gradesStore = {}, learningAreas 
           rawEntry.indicators && typeof rawEntry.indicators === 'object' ? rawEntry.indicators : {};
         const explicitCode = normalizeKgRatingCode(rawEntry.rating);
         const derivedCode = explicitCode || deriveKgAreaRatingFromIndicators(indicators);
+        const isAreaAbsent = Boolean((rawEntry.examAbsent || rawEntry.isAbsent) && !derivedCode);
         const meta = getKgProficiencyMeta(derivedCode);
         const note = String(rawEntry.note || '').trim();
 
@@ -107,10 +118,11 @@ export function computeKgClassResults(students, gradesStore = {}, learningAreas 
         subjects[areaName] = {
           mode: 'kg',
           rating: meta.code,
-          grade: meta.code || '-',
-          label: meta.label,
-          shortLabel: meta.shortLabel,
-          remark: note || meta.label,
+          grade: isAreaAbsent ? 'ABS' : (meta.code || '-'),
+          examAbsent: isAreaAbsent,
+          label: isAreaAbsent ? 'Absent' : meta.label,
+          shortLabel: isAreaAbsent ? 'ABS' : meta.shortLabel,
+          remark: isAreaAbsent ? (note || 'Absent') : (note || meta.label),
           note,
           indicators,
           indicatorCount: totalIndicatorCount,
@@ -209,14 +221,18 @@ export function computeClassResults(students, gradesStore, subjects, subjectMap,
       const gw2 = sg.gw2;
       const proj = sg.proj;
       const exams = sg.exams;
+      const examAbsent = Boolean(sg.examAbsent || sg.isAbsent);
 
-      const scores = calculateStudentSubjectScores(gw1, test, gw2, proj, exams);
+      const scores = calculateStudentSubjectScores(gw1, test, gw2, proj, exams, { examAbsent });
 
       return {
         sn: s.sn,
         scaledSba: scores.scaledSba,
         scaledExam: scores.scaledExam,
-        overallTotal: scores.overallTotal
+        overallTotal: scores.overallTotal,
+        grade: scores.grade,
+        remark: scores.remark,
+        examAbsent: scores.examAbsent,
       };
     });
 
@@ -239,13 +255,13 @@ export function computeClassResults(students, gradesStore, subjects, subjectMap,
 
     // Save details to studentScores
     subjectTotals.forEach(item => {
-      const { grade, remark } = calculateGrade(item.overallTotal);
       studentScores[item.sn].subjects[subName] = {
         scaledSba: item.scaledSba,
         scaledExam: item.scaledExam,
         total: item.overallTotal,
-        grade,
-        remark,
+        grade: item.grade,
+        remark: item.remark,
+        examAbsent: Boolean(item.examAbsent),
         rank: getOrdinalSuffix(ranks[item.sn])
       };
       studentScores[item.sn].overallTotal += item.overallTotal;
@@ -325,7 +341,8 @@ export function computeJhsBeceAggregate(subjectsObj = {}, classSubjectNames = []
     const total = Number(raw.total) || 0;
     const scaledSba = Number(raw.scaledSba) || 0;
     const scaledExam = Number(raw.scaledExam) || 0;
-    const isRecorded = total > 0 || scaledSba > 0 || scaledExam > 0;
+    const isExamAbsent = Boolean(raw.examAbsent || raw.isAbsent || String(raw.grade || '').toUpperCase() === 'ABS');
+    const isRecorded = total > 0 || scaledSba > 0 || scaledExam > 0 || isExamAbsent;
     const parsedGrade = Number.parseInt(String(raw.grade ?? '').trim(), 10);
     const numericGrade =
       Number.isInteger(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 9

@@ -1470,6 +1470,52 @@ export default function App() {
     };
   }, [currentUser]);
 
+  const handleSaveMultipleSubjects = async (subjectGradesMap = {}) => {
+    const entries = Object.entries(subjectGradesMap || {});
+    if (entries.length === 0) return { ok: true };
+    const targetDocId = activeSchoolDocId || currentUser?.uid;
+    const termKey = activeTermRef.current;
+    if (!currentUser || !targetDocId) return { ok: false, code: 'NO_USER' };
+
+    if (isTermLocked(institutionRef.current, termKey)) {
+      toast.error(`${termKey} is locked by the Headteacher and cannot be edited.`);
+      return { ok: false, code: 'TERM_LOCKED' };
+    }
+
+    setGrades((prev) => ({ ...(prev || {}), ...subjectGradesMap }));
+    setTermData((prev) => ({
+      ...prev,
+      [termKey]: {
+        ...(prev?.[termKey] || {}),
+        grades: {
+          ...(prev?.[termKey]?.grades || {}),
+          ...subjectGradesMap,
+        },
+      },
+    }));
+
+    const nowMs = Date.now();
+    const rosterVerSnapshot = rosterVersionRef.current || 0;
+    const studentsSnapshot = Array.isArray(studentsRef.current) ? studentsRef.current : [];
+
+    entries.forEach(([subjectKey, subjectGrades]) => {
+      const queueKey = `${targetDocId}::${termKey}::${subjectKey}`;
+      pendingGradeQueueRef.current.set(queueKey, {
+        targetDocId,
+        termKey,
+        subjectKey,
+        subjectGrades,
+        rosterVerSnapshot,
+        studentsSnapshot,
+        queuedAt: nowMs,
+      });
+    });
+
+    persistPendingQueueToStorage();
+    setPendingSyncCount(pendingGradeQueueRef.current.size);
+    return flushPendingGradeSaves();
+  };
+
   const handleSaveGrades = async (subjectKey, subjectGrades) => {
     const targetDocId = activeSchoolDocId || currentUser?.uid;
     const termKey = activeTermRef.current;
@@ -2131,6 +2177,7 @@ if (userProfile?.isSeniorSuperUser) {
               students={students}
               gradesStore={grades}
               onSave={handleSaveGrades}
+              onSaveMultipleSubjects={handleSaveMultipleSubjects}
               teacherSubjects={gradebookSubjects}
               metadata={effectiveMetadata}
               isReadOnly={isReadOnly}
@@ -2141,8 +2188,9 @@ if (userProfile?.isSeniorSuperUser) {
               students={students}
               gradesStore={grades}
               onSave={handleSaveGrades}
+              onSaveMultipleSubjects={handleSaveMultipleSubjects}
+              isSubjectTeacherMode={isSubjectTeacherMode}
               teacherSubjects={gradebookSubjects}
-              apiKey={apiKey}
               isReadOnly={isReadOnly}
               readOnlyReason={readOnlyReason}
             />

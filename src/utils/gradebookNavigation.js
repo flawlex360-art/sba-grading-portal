@@ -17,18 +17,25 @@ export const GRADEBOOK_FIELD_LIMITS = {
 };
 
 const STRICT_SCORE_PATTERN = /^\d*\.?\d*$/;
+const EXAM_ABSENT_PATTERN = /^(a|ab|abs)$/i;
+
+/**
+ * Returns true when a raw exam input value represents an Absent (`A` / `AB` / `ABS`) shortcut.
+ */
+export function isExamAbsentValue(rawVal) {
+  if (typeof rawVal !== 'string') return false;
+  return EXAM_ABSENT_PATTERN.test(rawVal.trim());
+}
 
 /**
  * Strictly validates a raw Gradebook score input string.
  * Accepts only empty string or non-negative numeric values (digits 0-9 and at most
  * one decimal point) within the column's maximum score.
- *
- * Unlike `parseFloat`, this rejects trailing letters/symbols such as `"12a"`, `"85%"`,
- * `"1e2"`, `"-5"`, spaces, or multiple decimal points like `"12.3.4"`.
+ * For the `exams` column only, also accepts `A` / `ABS` as the zero-clutter Absent shortcut.
  *
  * @param {string} field - 'gw1' | 'test' | 'gw2' | 'proj' | 'exams'
  * @param {string} rawVal - Incoming text value
- * @returns {{ valid: true } | { valid: false, reason: 'non-numeric' | 'out-of-range', message: string }}
+ * @returns {{ valid: true, isAbsent?: boolean, normalizedValue?: string } | { valid: false, reason: 'non-numeric' | 'out-of-range', message: string }}
  */
 export function validateGradebookScoreInput(field, rawVal) {
   const val = rawVal === undefined || rawVal === null ? '' : String(rawVal);
@@ -37,11 +44,18 @@ export function validateGradebookScoreInput(field, rawVal) {
     return { valid: true };
   }
 
+  if (field === 'exams' && isExamAbsentValue(val)) {
+    return { valid: true, isAbsent: true, normalizedValue: 'ABS' };
+  }
+
   if (!STRICT_SCORE_PATTERN.test(val)) {
     return {
       valid: false,
       reason: 'non-numeric',
-      message: 'Numbers only! Letters, spaces, and symbols are not allowed in the Gradebook.',
+      message:
+        field === 'exams'
+          ? 'Enter a number (0–100) or type A for Absent.'
+          : 'Numbers only! Letters, spaces, and symbols are not allowed in the Gradebook.',
     };
   }
 
@@ -231,13 +245,18 @@ export function formatGradesForSave(currentGrades = {}) {
       const n = parseFloat(val);
       return Number.isNaN(n) ? 0 : n;
     };
-    formattedGrades[sn] = {
+    const isAbsent = Boolean(g.examAbsent || g.isAbsent || isExamAbsentValue(g.exams));
+    const entry = {
       gw1: toNum(g.gw1),
       test: toNum(g.test),
       gw2: toNum(g.gw2),
       proj: toNum(g.proj),
-      exams: toNum(g.exams),
+      exams: isAbsent ? 0 : toNum(g.exams),
     };
+    if (isAbsent) {
+      entry.examAbsent = true;
+    }
+    formattedGrades[sn] = entry;
   });
   return formattedGrades;
 }

@@ -273,7 +273,7 @@ export default function ReportCard({
                         {subRes.scaledSba.toFixed(1)}
                       </td>
                       <td className={`border border-black px-1 ${rowPadClass} text-center font-semibold tabular-nums text-black`}>
-                        {subRes.scaledExam.toFixed(1)}
+                        {subRes.examAbsent ? 'ABS' : subRes.scaledExam.toFixed(1)}
                       </td>
                       <td className={`border border-black px-1 ${rowPadClass} text-center font-bold tabular-nums text-black`}>
                         {subRes.total.toFixed(1)}

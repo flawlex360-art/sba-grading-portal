@@ -866,7 +866,7 @@ function renderSbaStudentPages(pdf, {
     const cells = [
       { text: sub.name, bold: true },
       { text: Number(subRes.scaledSba || 0).toFixed(1), bold: true },
-      { text: Number(subRes.scaledExam || 0).toFixed(1), bold: true },
+      { text: subRes.examAbsent ? 'ABS' : Number(subRes.scaledExam || 0).toFixed(1), bold: true },
       { text: Number(subRes.total || 0).toFixed(1), bold: true },
       { text: String(subRes.grade || ''), bold: true },
       { text: String(subRes.rank || ''), bold: true },

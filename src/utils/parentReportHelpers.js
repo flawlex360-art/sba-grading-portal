@@ -338,6 +338,7 @@ function normalizeSubjectEntries(subjectsObj) {
         indMasteredCount: Number(details.indMasteredCount || 0) || 0,
         scaledSba: mode === 'kg' ? null : roundScore(details.scaledSba),
         scaledExam: mode === 'kg' ? null : roundScore(details.scaledExam),
+        examAbsent: Boolean(details.examAbsent || details.isAbsent),
         total: mode === 'kg' ? null : roundScore(details.total),
         grade:
           mode === 'kg'
@@ -661,10 +662,11 @@ export function deriveParentReportInsights(report) {
     const numericGrade = Number.isInteger(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 9 ? parsedGrade : null;
     const scaleRow = numericGrade ? GES_GRADING_SCALE.find((r) => Number(r.grade) === numericGrade) : null;
     const gradeRemark = String(subj?.remark || '').trim() || scaleRow?.remark || '';
+    const examAbsent = Boolean(subj?.examAbsent);
     const isAbsent = Boolean(subj?.isAbsent) || String(subj?.grade || '').toUpperCase() === 'ABS';
     const isPending = isBeceMockReport
       ? subj?.isEntered === false && !isAbsent
-      : !isKgReport && totalNum === null && subj?.scaledSba === null && subj?.scaledExam === null;
+      : !isKgReport && !examAbsent && totalNum === null && subj?.scaledSba === null && subj?.scaledExam === null;
 
     return {
       ...subj,
@@ -674,6 +676,7 @@ export function deriveParentReportInsights(report) {
       totalNum,
       numericGrade,
       gradeRemark,
+      examAbsent,
       isAbsent,
       isPending,
       percentWidth: totalNum !== null ? Math.max(0, Math.min(100, totalNum)) : 0,

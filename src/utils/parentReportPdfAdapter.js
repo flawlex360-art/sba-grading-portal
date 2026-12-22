@@ -187,6 +187,7 @@ export async function generateParentSnapshotPdf(report, { download = true } = {}
         mode: 'sba',
         scaledSba: Number(sub.scaledSba ?? 0) || 0,
         scaledExam: Number(sub.scaledExam ?? 0) || 0,
+        examAbsent: Boolean(sub.examAbsent || sub.isAbsent),
         total: Number(sub.total ?? 0) || 0,
         grade: String(sub.grade || '-'),
         rank: String(sub.rank || '-'),

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Check, ChevronDown, ChevronRight, Lock, Save, Search, Sparkles, Loader2, CloudOff, AlertTriangle } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Lock, Save, Search, Sparkles, Loader2, CloudOff, AlertTriangle, UserX } from 'lucide-react';
 import toast from 'react-hot-toast';
+import ExamAbsenteesModal from './ExamAbsenteesModal';
 import {
   KG_LEARNING_AREAS,
   KG_PROFICIENCY_SCALE,
@@ -44,6 +45,7 @@ export default function KgAssessmentBook({
   students = [],
   gradesStore = {},
   onSave,
+  onSaveMultipleSubjects,
   teacherSubjects,
   metadata = {},
   isReadOnly = false,
@@ -59,6 +61,7 @@ export default function KgAssessmentBook({
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedSnMap, setExpandedSnMap] = useState({});
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'pending' | 'saving' | 'saved' | 'offline' | 'error'
+  const [absenteesModalOpen, setAbsenteesModalOpen] = useState(false);
 
   const localGradesRef = useRef({});
   const activeTabKeyRef = useRef(activeTab?.key || '');
@@ -116,6 +119,7 @@ export default function KgAssessmentBook({
         rating: rating || deriveKgAreaRatingFromIndicators(indicators) || '',
         indicators,
         note,
+        ...(entry.examAbsent || entry.isAbsent ? { examAbsent: true } : {}),
       };
     });
     localGradesRef.current = initialized;
@@ -154,8 +158,81 @@ export default function KgAssessmentBook({
   }, [students, searchQuery]);
 
   const assessedCount = useMemo(() => {
-    return students.filter((s) => Boolean(normalizeKgRatingCode(localGrades[s.sn]?.rating))).length;
+    return students.filter(
+      (s) => Boolean(normalizeKgRatingCode(localGrades[s.sn]?.rating) || localGrades[s.sn]?.examAbsent)
+    ).length;
   }, [students, localGrades]);
+
+  const currentAreaAbsentSns = useMemo(
+    () => new Set(students.filter((s) => Boolean(localGrades[s.sn]?.examAbsent)).map((s) => s.sn)),
+    [students, localGrades]
+  );
+
+  const allAreasAbsentSns = useMemo(
+    () =>
+      new Set(
+        students
+          .filter(
+            (s) =>
+              areaTabs.length > 0 &&
+              areaTabs.every((tab) => {
+                const map = tab.key === activeTab?.key ? localGrades : (gradesStore?.[tab.key] || {});
+                return Boolean(map?.[s.sn]?.examAbsent || map?.[s.sn]?.isAbsent);
+              })
+          )
+          .map((s) => s.sn)
+      ),
+    [students, areaTabs, activeTab?.key, localGrades, gradesStore]
+  );
+
+  const handleApplyKgAbsentees = async ({ scope, absentSns }) => {
+    if (isReadOnly) return;
+    const absentSet = new Set(absentSns);
+    const nextLocal = { ...localGradesRef.current };
+    students.forEach((s) => {
+      const prev = nextLocal[s.sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
+      if (absentSet.has(s.sn)) {
+        nextLocal[s.sn] = { ...prev, mode: 'kg', rating: '', indicators: {}, examAbsent: true };
+      } else if (prev.examAbsent) {
+        const copy = { ...prev };
+        delete copy.examAbsent;
+        nextLocal[s.sn] = copy;
+      }
+    });
+    localGradesRef.current = nextLocal;
+    setLocalGrades(nextLocal);
+
+    if (scope === 'all' && typeof onSaveMultipleSubjects === 'function') {
+      const batch = {};
+      areaTabs.forEach((tab) => {
+        const src = tab.key === activeTab?.key ? nextLocal : (gradesStore?.[tab.key] || {});
+        const updated = {};
+        students.forEach((s) => {
+          const prev = src[s.sn] || { mode: 'kg', rating: '', indicators: {}, note: '' };
+          if (absentSet.has(s.sn)) {
+            updated[s.sn] = { ...prev, mode: 'kg', rating: '', indicators: {}, examAbsent: true };
+          } else if (prev.examAbsent || prev.isAbsent) {
+            const copy = { ...prev };
+            delete copy.examAbsent;
+            delete copy.isAbsent;
+            updated[s.sn] = copy;
+          } else {
+            updated[s.sn] = prev;
+          }
+        });
+        batch[tab.key] = updated;
+      });
+      clearPendingAutoSave();
+      isDirtyRef.current = false;
+      setSaveStatus('saving');
+      const res = await onSaveMultipleSubjects(batch);
+      setSaveStatus(res?.ok ? 'saved' : res?.offline ? 'offline' : 'error');
+      if (res?.ok) toast.success(`Updated absentees across all ${areaTabs.length} learning areas.`);
+      return;
+    }
+
+    applyLocalUpdate(nextLocal, { immediate: true, showToast: true });
+  };
 
   const persistAreaGrades = async (
     nextState = localGradesRef.current,
@@ -228,7 +305,9 @@ export default function KgAssessmentBook({
       ...current,
       mode: 'kg',
       rating: nextRating,
+      ...(nextRating ? { examAbsent: false } : {}),
     };
+    if (nextRating) delete nextEntry.examAbsent;
     const nextState = { ...localGradesRef.current, [sn]: nextEntry };
     applyLocalUpdate(nextState);
   };
@@ -359,6 +438,21 @@ export default function KgAssessmentBook({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {!isReadOnly && onSave && students.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAbsenteesModalOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                  currentAreaAbsentSns.size > 0
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800 hover:bg-amber-100'
+                    : 'bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100'
+                }`}
+                title="Mark absent learners"
+              >
+                <UserX className="w-3.5 h-3.5" />
+                <span>Absentees{currentAreaAbsentSns.size > 0 ? ` (${currentAreaAbsentSns.size})` : ''}</span>
+              </button>
+            )}
             {!isReadOnly && (
               <div className="relative">
                 <select
@@ -495,6 +589,11 @@ export default function KgAssessmentBook({
                         <span className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white truncate">
                           {student.name}
                         </span>
+                        {entry.examAbsent && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                            ABS
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 mt-0.5 text-[10px] text-zinc-500 dark:text-zinc-400">
                         <span>{student.gender || 'Learner'}</span>
@@ -619,6 +718,19 @@ export default function KgAssessmentBook({
           })}
         </div>
       )}
+
+      <ExamAbsenteesModal
+        isOpen={absenteesModalOpen}
+        onClose={() => setAbsenteesModalOpen(false)}
+        students={students}
+        activeSubjectName={activeTab?.name || 'Learning Area'}
+        currentSubjectAbsentSns={currentAreaAbsentSns}
+        allSubjectsAbsentSns={allAreasAbsentSns}
+        canApplyAllSubjects={areaTabs.length > 1 && typeof onSaveMultipleSubjects === 'function'}
+        subjectCount={areaTabs.length}
+        onApply={handleApplyKgAbsentees}
+        itemLabel="learning area"
+      />
     </div>
   );
 }

@@ -68,7 +68,9 @@ export default function ConsolidatedRecords({ students, gradesStore, teacherSubj
       // Sort students by score to compute ranking within the subject
       const subjectTotals = students.map(s => {
         const sg = subGrades[s.sn] || { gw1: 0, test: 0, gw2: 0, proj: 0, exams: 0 };
-        const scores = calculateStudentSubjectScores(sg.gw1, sg.test, sg.gw2, sg.proj, sg.exams);
+        const scores = calculateStudentSubjectScores(sg.gw1, sg.test, sg.gw2, sg.proj, sg.exams, {
+          examAbsent: Boolean(sg.examAbsent || sg.isAbsent),
+        });
         return { sn: s.sn, name: s.name, overallTotal: scores.overallTotal, scores, sg };
       });
 
@@ -83,6 +85,7 @@ export default function ConsolidatedRecords({ students, gradesStore, teacherSubj
       });
 
       subjectTotals.forEach(({ sn, name, scores, sg }) => {
+        const isAbs = Boolean(sg.examAbsent || sg.isAbsent);
         flatRecords.push({
           isKg: false,
           subjectName: sub.name,
@@ -95,8 +98,9 @@ export default function ConsolidatedRecords({ students, gradesStore, teacherSubj
           proj: sg.proj || 0,
           sbaTotal: Math.round(scores.sbaTotal * 10) / 10,
           scaledSba: Math.round(scores.scaledSba * 10) / 10,
-          exams: sg.exams || 0,
-          scaledExam: Math.round(scores.scaledExam * 10) / 10,
+          exams: isAbs ? 'ABS' : (sg.exams || 0),
+          scaledExam: isAbs ? 'ABS' : Math.round(scores.scaledExam * 10) / 10,
+          examAbsent: isAbs,
           overallTotal: Math.round(scores.overallTotal * 10) / 10,
           grade: scores.grade,
           rank: ranks[sn]

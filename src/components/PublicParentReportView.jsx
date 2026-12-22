@@ -943,7 +943,11 @@ export default function PublicParentReportView({ token }) {
                                 {formatScoreValue(subj.scaledSba)}
                               </td>
                               <td className="px-2 py-2 text-center tabular-nums text-slate-700 border-r border-slate-200">
-                                {formatScoreValue(subj.scaledExam)}
+                                {subj.examAbsent || subj.isAbsent ? (
+                                  <span className="font-bold text-amber-700">ABS</span>
+                                ) : (
+                                  formatScoreValue(subj.scaledExam)
+                                )}
                               </td>
                               <td className="px-2 py-2 text-center font-extrabold text-slate-900 tabular-nums border-r border-slate-200">
                                 {formatScoreValue(subj.totalNum)}
@@ -1098,8 +1102,14 @@ export default function PublicParentReportView({ token }) {
                         <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5">
                           <p className="text-[10px] font-bold text-slate-500">End-of-Term Exam</p>
                           <p className="text-xs font-extrabold text-slate-900 tabular-nums mt-0.5">
-                            {formatScoreValue(subj.scaledExam)}
-                            <span className="text-[10px] font-semibold text-slate-500"> / 50</span>
+                            {subj.examAbsent || subj.isAbsent ? (
+                              <span className="text-amber-700">ABS (Absent)</span>
+                            ) : (
+                              <>
+                                {formatScoreValue(subj.scaledExam)}
+                                <span className="text-[10px] font-semibold text-slate-500"> / 50</span>
+                              </>
+                            )}
                           </p>
                         </div>
                         <div className="rounded-lg bg-emerald-50/60 border border-emerald-200/80 px-2.5 py-1.5">
