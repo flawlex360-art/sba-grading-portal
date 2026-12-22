@@ -1143,14 +1143,9 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800/80 pb-3 mb-4">
             <div className="flex items-center gap-2">
               <Calendar className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
-                  School Settings &amp; Term Dates (Default for All Classes)
-                </h3>
-                <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Changes auto-save and update across all teacher portals and report cards without resetting marks, rosters, or remarks. Class teachers can still change days open and dates for their own class later.
-                </p>
-              </div>
+              <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                School Settings &amp; Term Dates
+              </h3>
             </div>
 
             {/* Live Auto-Save Status Indicator */}
@@ -1270,14 +1265,9 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
                     <div className="text-xs font-bold text-zinc-900 dark:text-white flex items-center gap-2">
                       <span>{curTerm} Marks Lock</span>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${locked ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'}`}>
-                        {locked ? 'Locked' : 'Open for Entry'}
+                        {locked ? 'Locked' : 'Open'}
                       </span>
                     </div>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      {locked
-                        ? `Teachers cannot edit ${curTerm} scores, rosters, or report remarks. Printing, PDFs, and parent SMS stay enabled.`
-                        : `Lock ${curTerm} once report cards are ready so no marks can be accidentally altered later.`}
-                    </p>
                   </div>
                 </div>
                 <button

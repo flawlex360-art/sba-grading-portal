@@ -83,6 +83,7 @@ import {
   formatReportAttendanceValue,
   resolveHeadTeacherName,
 } from '../utils/parentReportHelpers';
+import { cleanupExpiredParentReportsInDoc } from '../utils/schoolDataHandlers';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import SchoolCrestImage from './SchoolCrestImage';
 import Basic9ParentsSmsTab from './Basic9ParentsSmsTab';
@@ -215,6 +216,25 @@ export default function Basic9MockPortal({
           setPortalData(hydrated);
           latestDataRef.current = hydrated;
           if (normSubjects[0]) setActiveSubKey(normSubjects[0].key);
+
+          // Automatically purge any expired 30-day parent report links (free Spark-plan TTL cleanup)
+          if (Array.isArray(data.activeParentReportLinks) && data.activeParentReportLinks.length > 0) {
+            cleanupExpiredParentReportsInDoc({
+              db,
+              targetDocId: mockDocUid,
+              rawLinks: data.activeParentReportLinks,
+            })
+              .then((cleanedLinks) => {
+                if (!active || !Array.isArray(cleanedLinks)) return;
+                if (cleanedLinks.length !== data.activeParentReportLinks.length) {
+                  setPortalData((prev) => (prev ? { ...prev, activeParentReportLinks: cleanedLinks } : prev));
+                  if (latestDataRef.current) {
+                    latestDataRef.current = { ...latestDataRef.current, activeParentReportLinks: cleanedLinks };
+                  }
+                }
+              })
+              .catch(() => {});
+          }
         } else {
           const initial = createInitialMockPortalData({
             coordinatorName: currentUser?.displayName || 'Basic 9 Coordinator',

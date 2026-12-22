@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, addDoc, query, where } from 'firebase/firestore';
+import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, addDoc, writeBatch, query, where } from 'firebase/firestore';
 import { db, createTeacherUser, deleteTeacherAccount } from '../utils/firebase';
 import { Building2, Plus, LogOut, CheckCircle, AlertCircle, Edit, Trash2, Database, ChevronDown, ChevronUp, Key, X, Save, Archive, MessageSquare, Upload, GraduationCap, Lock, Loader2, Download } from 'lucide-react';
 import { saveAs } from 'file-saver';
@@ -40,6 +40,7 @@ import {
 } from '../utils/schoolDataHandlers';
 import { computeCumulativePromotion } from '../utils/calculations';
 import { isBeceMockEnabledForInstitution } from '../utils/beceMockEngine';
+import { isParentReportExpired, PARENT_REPORTS_COLLECTION } from '../utils/parentReportHelpers';
 import {
   TERM_KEYS,
   computeNextAcademicYear,
@@ -142,6 +143,54 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
   const [togglingMockInstId, setTogglingMockInstId] = useState(null);
   const [backingUpInstId, setBackingUpInstId] = useState(null);
   const [backingUpAll, setBackingUpAll] = useState(false);
+  const [purgingExpiredLinks, setPurgingExpiredLinks] = useState(false);
+
+  const handlePurgeExpiredParentLinks = async () => {
+    if (purgingExpiredLinks) return;
+    setPurgingExpiredLinks(true);
+    const toastId = toast.loading('Scanning for expired 30-day parent report links...');
+    try {
+      const nowMs = Date.now();
+      const [newSnap, legacySnap] = await Promise.all([
+        getDocs(collection(db, PARENT_REPORTS_COLLECTION)).catch(() => ({ docs: [] })),
+        getDocs(collection(db, 'schools')),
+      ]);
+
+      const toDelete = [];
+      newSnap.docs.forEach((d) => {
+        if (isParentReportExpired(d.data(), nowMs)) {
+          toDelete.push(doc(db, PARENT_REPORTS_COLLECTION, d.id));
+        }
+      });
+      legacySnap.docs.forEach((d) => {
+        const data = d.data();
+        if ((d.id.startsWith('pr_') || data?.isParentReportSnapshot) && isParentReportExpired(data, nowMs)) {
+          toDelete.push(doc(db, 'schools', d.id));
+        }
+      });
+
+      if (toDelete.length === 0) {
+        toast.success('All stored parent report links are still within their 30-day window (0 expired).', { id: toastId });
+        return;
+      }
+
+      for (let i = 0; i < toDelete.length; i += 200) {
+        const batch = writeBatch(db);
+        toDelete.slice(i, i + 200).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+
+      toast.success(`Purged ${toDelete.length} expired parent report snapshot${toDelete.length === 1 ? '' : 's'}!`, {
+        id: toastId,
+        duration: 5000,
+      });
+    } catch (err) {
+      console.error('Purge expired parent links failed:', err);
+      toast.error(err?.message || 'Failed to purge expired parent links.', { id: toastId });
+    } finally {
+      setPurgingExpiredLinks(false);
+    }
+  };
 
   const normalizeFirestoreForJson = (value) => {
     if (value === null || value === undefined) return value;
@@ -1132,6 +1181,16 @@ export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
         <div className="flex flex-wrap justify-center sm:justify-end items-center gap-3">
           <button onClick={toggleTheme} className="p-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors">
             {theme === 'dark' ? '☀️' : '🌙'}
+          </button>
+          <button
+            type="button"
+            disabled={purgingExpiredLinks}
+            onClick={handlePurgeExpiredParentLinks}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/25 rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
+            title="Delete all expired 30-day parent report links across all schools (free Spark-plan cleanup)"
+          >
+            {purgingExpiredLinks ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+            Clean Expired Links
           </button>
           <button
             type="button"
