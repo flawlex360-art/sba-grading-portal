@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MoreVertical, X } from 'lucide-react';
 import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 
 /**
  * Mobile-only (< md) compact "⋮" overflow menu for Teacher and Headteacher headers.
- * Keeps secondary controls (Theme, Ask AI, Install App, BECE Mocks, Log Out) tidy and
- * prevents accidental logout taps on small Android screens without altering desktop headers.
+ * Rendered via document.body portal so the full-screen blurred backdrop escapes
+ * the sticky header's backdrop-filter containing block and dismisses on any outside tap.
  */
 export default function MobileHeaderMenu({
   title = '',
@@ -14,16 +15,27 @@ export default function MobileHeaderMenu({
   renderFooter = null,
 }) {
   const [open, setOpen] = useState(false);
+  const [menuTop, setMenuTop] = useState(56);
+  const triggerRef = useRef(null);
 
   useAndroidBackButton(open, () => setOpen(false));
 
   const visibleItems = items.filter((item) => item && !item.hidden);
 
+  const handleToggle = () => {
+    if (!open && triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setMenuTop(Math.max(52, Math.round(rect.bottom + 8)));
+    }
+    setOpen((v) => !v);
+  };
+
   return (
     <div className="md:hidden relative shrink-0">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={handleToggle}
         aria-label="Open menu"
         aria-expanded={open}
         className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95 transition-all"
@@ -31,15 +43,16 @@ export default function MobileHeaderMenu({
         <MoreVertical className="w-4 h-4" />
       </button>
 
-      {open && (
-        <>
-          <div
-            className="fixed inset-0 z-50 bg-zinc-950/30 backdrop-blur-[1px]"
-            onClick={() => setOpen(false)}
-          />
+      {open && typeof document !== 'undefined' && createPortal(
+        <div
+          className="md:hidden no-print fixed inset-0 z-[60] bg-zinc-950/45 backdrop-blur-[2px]"
+          onClick={() => setOpen(false)}
+        >
           <div
             role="menu"
-            className="fixed top-14 right-3 z-50 w-64 max-w-[calc(100vw-24px)] bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden animate-fade-in"
+            style={{ top: `${menuTop}px` }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed right-3 z-[61] w-64 max-w-[calc(100vw-24px)] bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden animate-fade-in"
           >
             {(title || subtitle) && (
               <div className="px-4 py-3 bg-zinc-50 dark:bg-zinc-900/70 border-b border-zinc-200/80 dark:border-zinc-800 flex items-start justify-between gap-2">
@@ -99,12 +112,13 @@ export default function MobileHeaderMenu({
             </div>
 
             {typeof renderFooter === 'function' && (
-              <div className="px-3 py-2.5 border-t border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/40">
+              <div className="px-3 py-2.5 border-t border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/40 empty:hidden">
                 {renderFooter(() => setOpen(false))}
               </div>
             )}
           </div>
-        </>
+        </div>,
+        document.body
       )}
     </div>
   );
