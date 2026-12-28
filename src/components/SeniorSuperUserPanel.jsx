@@ -6,7 +6,7 @@ import { saveAs } from 'file-saver';
 import toast from 'react-hot-toast';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import SchoolCrestImage from './SchoolCrestImage';
-import { MADIFOR_LOGO_DATA_URI } from '../utils/logoAsset';
+import { MADIFOR_LOGO_DATA_URI } from '../utils/madiforLogoAsset';
 import { compressCrestImageFile, isEmbeddedCrestDataUrl } from '../utils/crestHelpers';
 import { SMS_PACKAGE_PRESETS, getSchoolSmsPackageSummary, normalizeSmsSenderId } from '../utils/mnotifyHelpers';
 import {

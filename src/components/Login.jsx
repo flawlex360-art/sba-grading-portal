@@ -3,7 +3,7 @@ import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswor
 import { auth, db, isConfigValid, getFirebaseConfig } from '../utils/firebase';
 import { doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { LogIn, Key, Mail, Lock, ShieldAlert, AlertCircle, Clock, HelpCircle, Save, Settings, Eye, EyeOff, X } from 'lucide-react';
-import { MADIFOR_LOGO_DATA_URI } from '../utils/logoAsset';
+import { MADIFOR_LOGO_DATA_URI } from '../utils/madiforLogoAsset';
 import {
   clearInactivityNotice,
   clearNavState,
