@@ -67,7 +67,7 @@ import {
   saveStudentReportTransaction,
 } from '../utils/schoolDataHandlers';
 import { patchNavState } from '../utils/sessionPersistence';
-import { useAndroidBackButton } from '../utils/mobileUxHelpers';
+import { appHistory } from '../utils/mobileUxHelpers';
 
 const WORKSPACE_TABS = [
   { id: 'dashboard', name: 'Home', icon: LayoutDashboard },
@@ -135,8 +135,32 @@ export default function AdminClassWorkspace({
     });
   }, [adminUser?.uid, selectedClass?.uid, activeTab, selectedTerm]);
 
-  // Hardware/gesture Android Back button returns cleanly to the Term Readiness Tracker
-  useAndroidBackButton(Boolean(selectedClass?.uid && typeof onBack === 'function'), onBack);
+  // Subscribe to browser/Android Back-Forward route changes while inside Class Workspace
+  useEffect(() => {
+    return appHistory.subscribeRoute((route) => {
+      if (route?.scope !== 'admin' || route.tab !== 'overview') return;
+      if (route.classUid && route.classUid === selectedClass?.uid && route.wsTab) {
+        setActiveTab(route.wsTab);
+      }
+    });
+  }, [selectedClass?.uid]);
+
+  const navigateWorkspaceTab = (nextTab) => {
+    if (!nextTab || nextTab === activeTab) return;
+    if (selectedClass?.uid) {
+      appHistory.pushRoute(
+        {
+          scope: 'admin',
+          tab: 'overview',
+          classUid: selectedClass.uid,
+          wsTab: nextTab,
+          subjectKey: nextTab === 'gradebook' ? jumpSubjectKey : '',
+        },
+        `#/admin/overview/class/${selectedClass.uid}/${nextTab}`
+      );
+    }
+    setActiveTab(nextTab);
+  };
 
   // Always start at the top of the page when entering the class workspace, switching classes, or changing class tabs
   // (keyed strictly on selectedClass?.uid and activeTab so live saves/snapshots never disrupt scroll position)
@@ -585,6 +609,16 @@ export default function AdminClassWorkspace({
                 onChange={(e) => {
                   const nextCls = allClasses.find((c) => c.uid === e.target.value);
                   if (nextCls && typeof onSelectClass === 'function') {
+                    appHistory.pushRoute(
+                      {
+                        scope: 'admin',
+                        tab: 'overview',
+                        classUid: nextCls.uid,
+                        wsTab: activeTab,
+                        subjectKey: '',
+                      },
+                      `#/admin/overview/class/${nextCls.uid}/${activeTab}`
+                    );
                     setJumpSubjectKey('');
                     onSelectClass(nextCls);
                   }
@@ -647,7 +681,7 @@ export default function AdminClassWorkspace({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => navigateWorkspaceTab(tab.id)}
                 className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-all whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'border-emerald-500/30 bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
@@ -755,7 +789,7 @@ export default function AdminClassWorkspace({
               </p>
               <button
                 type="button"
-                onClick={() => setActiveTab('roster')}
+                onClick={() => navigateWorkspaceTab('roster')}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
               >
                 <Users className="w-3.5 h-3.5" />
@@ -845,7 +879,7 @@ export default function AdminClassWorkspace({
             onAddSmsLog={handleAddSmsLog}
             onPublishParentReports={handlePublishParentReports}
             onDeleteParentReports={handleDeleteParentReports}
-            onGoToRoster={() => setActiveTab('roster')}
+            onGoToRoster={() => navigateWorkspaceTab('roster')}
             isReadOnly={false}
           />
         )}

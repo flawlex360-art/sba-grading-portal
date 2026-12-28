@@ -1,27 +1,73 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * Pure LIFO Android hardware/gesture Back-button stack manager.
- * Exported as a factory so it can be deterministically unit-tested without a browser DOM.
+ * Unified, Samsung-Internet & Android-Chrome-safe SPA History Manager.
+ *
+ * Why real hash URLs + synchronous pushState matter on Android (especially Samsung Internet):
+ * 1. Chromium / Samsung Internet's "History Manipulation Intervention" silently skips
+ *    `history.pushState()` entries created outside a direct click/tap gesture (e.g., inside
+ *    async effects or after lazy chunk loading) OR entries with an unchanged URL.
+ * 2. By pushing real `#/...` hashes synchronously inside click/tap handlers for tabs,
+ *    drill-downs, and modals — and replacing modal entries in-place when a menu item triggers
+ *    navigation — every Back press reliably steps backwards inside WebSBA without leaving
+ *    for the previous website until the user is actually back at their starting screen.
  */
-export function createBackStackManager(win = typeof window !== 'undefined' ? window : null) {
-  const stack = [];
+export function createAppHistoryManager(win = typeof window !== 'undefined' ? window : null) {
+  const modalStack = [];
+  const routeListeners = new Set();
   let seq = 0;
   let ignoreNextPopCount = 0;
   let listenerAttached = false;
 
-  const onPopState = () => {
+  const normalizeHash = (rawHash = '') => {
+    const clean = String(rawHash || '').trim();
+    if (!clean) return '#/';
+    return clean.startsWith('#') ? clean : `#${clean}`;
+  };
+
+  const getBaseHash = () => {
+    const raw = String(win?.location?.hash || '#/');
+    return raw.replace(/~m\d+$/, '') || '#/';
+  };
+
+  const getCurrentIdx = () => {
+    const raw = Number(win?.history?.state?.__websbaIdx);
+    return Number.isFinite(raw) ? raw : 0;
+  };
+
+  const notifyRouteListeners = (route, state) => {
+    if (!route || typeof route !== 'object') return;
+    routeListeners.forEach((fn) => {
+      try {
+        fn(route, state);
+      } catch (err) {
+        console.error('App history route listener error:', err);
+      }
+    });
+  };
+
+  const onPopState = (event) => {
     if (ignoreNextPopCount > 0) {
       ignoreNextPopCount -= 1;
       return;
     }
-    const top = stack.pop();
-    if (!top) return;
-    top.poppedByHardware = true;
-    try {
-      top.onBack?.();
-    } catch (err) {
-      console.error('Back handler error:', err);
+
+    // 1. Always close the topmost open modal/sheet first before stepping back a route
+    if (modalStack.length > 0) {
+      const topModal = modalStack.pop();
+      topModal.poppedByHardware = true;
+      try {
+        topModal.onBack?.();
+      } catch (err) {
+        console.error('Modal back handler error:', err);
+      }
+      return;
+    }
+
+    // 2. Restore the route snapshot stored on this history entry
+    const st = event?.state ?? win?.history?.state ?? null;
+    if (st?.__websba && st.route) {
+      notifyRouteListeners(st.route, st);
     }
   };
 
@@ -31,56 +77,211 @@ export function createBackStackManager(win = typeof window !== 'undefined' ? win
     listenerAttached = true;
   };
 
-  const push = (onBack) => {
+  /**
+   * Tags the current browser history entry (without adding a new Back step).
+   * Used on initial mount/hydration so Back from step 1 cleanly returns to step 0.
+   */
+  const replaceRoute = (route, hash) => {
     ensureListener();
-    const id = `websba_back_${++seq}`;
-    const entry = { id, onBack, poppedByHardware: false };
-    stack.push(entry);
+    if (!win?.history || typeof win.history.replaceState !== 'function') return 0;
+    const curIdx = getCurrentIdx();
+    const nextHash = normalizeHash(hash);
+    const nextState = {
+      ...(win.history.state && typeof win.history.state === 'object' ? win.history.state : {}),
+      __websba: true,
+      __websbaIdx: curIdx,
+      __websbaModalId: null,
+      route,
+    };
+    try {
+      win.history.replaceState(nextState, '', nextHash);
+    } catch {
+      try {
+        win.history.replaceState(nextState, '');
+      } catch {}
+    }
+    return curIdx;
+  };
+
+  /**
+   * Pushes a real, user-activated navigation step synchronously inside a click/tap handler.
+   * If a modal/bottom-sheet/overflow-menu is currently open on top (e.g. picking a tab from
+   * MobileBottomNav's "More" sheet), cleanly replaces that modal's history slot in-place so
+   * closing the sheet never races with the new route!
+   */
+  const pushRoute = (route, hash) => {
+    ensureListener();
+    if (!win?.history || typeof win.history.pushState !== 'function') return 0;
+
+    const nextHash = normalizeHash(hash);
+    const curState = win.history.state;
+
+    // Avoid pushing duplicate consecutive entries for the exact same route hash
+    if (
+      modalStack.length === 0 &&
+      curState?.__websba &&
+      !curState?.__websbaModalId &&
+      win?.location?.hash === nextHash
+    ) {
+      return getCurrentIdx();
+    }
+
+    // If navigating directly out of an open modal/sheet, convert that modal's slot into the new route
+    if (modalStack.length > 0 && curState?.__websbaModalId) {
+      const topModal = modalStack.pop();
+      topModal.consumedByNavigation = true;
+      const curIdx = getCurrentIdx();
+      const nextState = {
+        __websba: true,
+        __websbaIdx: curIdx,
+        __websbaModalId: null,
+        route,
+      };
+      try {
+        win.history.replaceState(nextState, '', nextHash);
+      } catch {
+        try {
+          win.history.replaceState(nextState, '');
+        } catch {}
+      }
+      return curIdx;
+    }
+
+    const nextIdx = getCurrentIdx() + 1;
+    const nextState = {
+      __websba: true,
+      __websbaIdx: nextIdx,
+      __websbaModalId: null,
+      route,
+    };
+    try {
+      win.history.pushState(nextState, '', nextHash);
+    } catch {
+      try {
+        win.history.pushState(nextState, '');
+      } catch {}
+    }
+    return nextIdx;
+  };
+
+  /**
+   * Pushes a modal/sheet overlay onto the unified LIFO back stack with a distinct hash suffix.
+   */
+  const pushModal = (onBack) => {
+    ensureListener();
+    const id = `websba_modal_${++seq}`;
+    const entry = {
+      id,
+      onBack,
+      poppedByHardware: false,
+      consumedByNavigation: false,
+    };
+    modalStack.push(entry);
+
+    const prevRoute = win?.history?.state?.route || null;
+    const nextIdx = getCurrentIdx() + 1;
+    const modalHash = `${getBaseHash()}~m${seq}`;
+    const nextState = {
+      __websba: true,
+      __websbaIdx: nextIdx,
+      __websbaModalId: id,
+      route: prevRoute,
+    };
+
     try {
       if (win?.history && typeof win.history.pushState === 'function') {
-        win.history.pushState({ ...(win.history.state || {}), __websbaBackId: id }, '');
+        win.history.pushState(nextState, '', modalHash);
       }
     } catch {
-      // Ignore restricted history APIs (e.g. opaque iframes)
+      try {
+        win?.history?.pushState?.(nextState, '');
+      } catch {}
     }
 
     return () => {
-      const idx = stack.indexOf(entry);
+      const idx = modalStack.indexOf(entry);
       if (idx !== -1) {
-        stack.splice(idx, 1);
+        modalStack.splice(idx, 1);
       }
-      if (!entry.poppedByHardware) {
+      if (!entry.poppedByHardware && !entry.consumedByNavigation) {
         try {
-          if (win?.history?.state?.__websbaBackId === id && typeof win.history.back === 'function') {
+          if (win?.history?.state?.__websbaModalId === id && typeof win.history.back === 'function') {
             ignoreNextPopCount += 1;
             win.history.back();
           }
         } catch {
-          // Ignore history navigation errors
+          // Ignore restricted history APIs
         }
       }
     };
   };
 
-  const getDepth = () => stack.length;
+  /**
+   * Safely rewinds back to a previously recorded history index (e.g. clicking "← Readiness Tracker"
+   * after hopping across multiple tabs inside a class workspace). Returns true if rewound via history.
+   */
+  const rewindToIdx = (targetIdx) => {
+    if (!win?.history || typeof win.history.go !== 'function') return false;
+    const curIdx = getCurrentIdx();
+    const delta = curIdx - Number(targetIdx);
+    if (!Number.isFinite(delta) || delta <= 0 || delta > 50) return false;
+    try {
+      win.history.go(-delta);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const subscribeRoute = (listener) => {
+    ensureListener();
+    if (typeof listener !== 'function') return () => {};
+    routeListeners.add(listener);
+    return () => {
+      routeListeners.delete(listener);
+    };
+  };
+
+  const getModalDepth = () => modalStack.length;
 
   const destroy = () => {
     if (win && listenerAttached && typeof win.removeEventListener === 'function') {
       win.removeEventListener('popstate', onPopState);
     }
     listenerAttached = false;
-    stack.length = 0;
+    modalStack.length = 0;
+    routeListeners.clear();
     ignoreNextPopCount = 0;
   };
 
-  return { push, getDepth, onPopState, destroy };
+  return {
+    replaceRoute,
+    pushRoute,
+    pushModal,
+    rewindToIdx,
+    subscribeRoute,
+    getCurrentIdx,
+    getModalDepth,
+    onPopState,
+    destroy,
+  };
 }
 
-const globalBackStack = createBackStackManager();
+// Backwards-compatible factory alias for existing tests/callers
+export function createBackStackManager(win) {
+  const mgr = createAppHistoryManager(win);
+  return {
+    push: mgr.pushModal,
+    getDepth: mgr.getModalDepth,
+    onPopState: mgr.onPopState,
+    destroy: mgr.destroy,
+  };
+}
+
+export const appHistory = createAppHistoryManager();
 
 /**
- * Registers an Android Back-button / swipe-back handler while `isActive` is true.
- * Supports nested layers (e.g. Class Workspace -> open Modal -> Back closes modal -> Back leaves workspace).
+ * Registers an Android Back-button / swipe-back handler for modals, bottom sheets, and overlays.
  */
 export function useAndroidBackButton(isActive, onBack) {
   const onBackRef = useRef(onBack);
@@ -88,7 +289,7 @@ export function useAndroidBackButton(isActive, onBack) {
 
   useEffect(() => {
     if (!isActive || typeof window === 'undefined') return undefined;
-    return globalBackStack.push(() => {
+    return appHistory.pushModal(() => {
       onBackRef.current?.();
     });
   }, [isActive]);
@@ -97,7 +298,7 @@ export function useAndroidBackButton(isActive, onBack) {
 let pullToRefreshLockCount = 0;
 
 /**
- * Disables accidental Chrome Android pull-to-refresh on active data-entry screens
+ * Disables accidental Chrome/Samsung Android pull-to-refresh on active data-entry screens
  * (Gradebook, KG Progress Book, Roster, Mock Scores) using a ref-counted body/html class.
  */
 export function useDisablePullToRefresh(enabled = true) {

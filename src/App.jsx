@@ -6,7 +6,7 @@ import MobileHeaderMenu from './components/MobileHeaderMenu';
 import SchoolCrestImage from './components/SchoolCrestImage';
 import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockEnabledForInstitution, isBeceMockProfile } from './utils/beceMockEngine';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { useAndroidBackButton } from './utils/mobileUxHelpers';
+import { appHistory, useAndroidBackButton } from './utils/mobileUxHelpers';
 import { computeClassResults } from './utils/calculations';
 
 // Code-split portals & heavy views so parents opening SMS links and teachers on slow mobile data
@@ -143,6 +143,42 @@ export default function App() {
   const [teacherSubjectKey, setTeacherSubjectKey] = useState('');
   const navHydratedUidRef = useRef('');
   const inactivitySigningOutRef = useRef(false);
+  const mockEntryReturnIdxRef = useRef(null);
+
+  const navigateTeacherTab = (nextTab) => {
+    if (!nextTab) return;
+    if (nextTab !== activeTab || viewingMockPortal) {
+      appHistory.pushRoute(
+        { scope: 'teacher', tab: nextTab, mock: false },
+        `#/sba/${nextTab}`
+      );
+      setViewingMockPortal(false);
+      setActiveTab(nextTab);
+    }
+  };
+
+  const openTeacherMockPortal = () => {
+    mockEntryReturnIdxRef.current = appHistory.getCurrentIdx();
+    const savedMockTab = readNavState(currentUser?.uid)?.mockNavByDoc?.[schoolMockDocUid]?.tab || 'home';
+    appHistory.pushRoute(
+      { scope: 'teacher', tab: activeTab, mock: true, mockTab: savedMockTab },
+      `#/mock/${savedMockTab}`
+    );
+    setViewingMockPortal(true);
+  };
+
+  const closeTeacherMockPortal = () => {
+    const returnIdx = mockEntryReturnIdxRef.current;
+    mockEntryReturnIdxRef.current = null;
+    if (returnIdx !== null && appHistory.rewindToIdx(returnIdx)) {
+      return;
+    }
+    appHistory.pushRoute(
+      { scope: 'teacher', tab: activeTab, mock: false },
+      `#/sba/${activeTab}`
+    );
+    setViewingMockPortal(false);
+  };
 
   // Database States
   const [metadata, setMetadata] = useState(null);
@@ -1804,6 +1840,35 @@ export default function App() {
     });
   }, [currentUser?.uid, userProfile, activeTab, viewingTerm, activeClassEntry?.classUid, viewingMockPortal]);
 
+  // Seed initial Teacher portal history entry & listen for Android/Samsung Back-Forward steps
+  useEffect(() => {
+    if (publicReportToken || !currentUser?.uid || !userProfile) return undefined;
+    if (userProfile.isAdmin || userProfile.isSeniorSuperUser || isBeceMockProfile(userProfile)) return undefined;
+
+    if (!window.history.state?.__websba) {
+      if (viewingMockPortal) {
+        const savedMockTab = readNavState(currentUser.uid)?.mockNavByDoc?.[schoolMockDocUid]?.tab || 'home';
+        appHistory.replaceRoute(
+          { scope: 'teacher', tab: activeTab, mock: true, mockTab: savedMockTab },
+          `#/mock/${savedMockTab}`
+        );
+      } else {
+        appHistory.replaceRoute(
+          { scope: 'teacher', tab: activeTab, mock: false },
+          `#/sba/${activeTab}`
+        );
+      }
+    }
+
+    return appHistory.subscribeRoute((route) => {
+      if (route?.scope !== 'teacher') return;
+      setViewingMockPortal(Boolean(route.mock));
+      if (route.tab) {
+        setActiveTab(route.tab);
+      }
+    });
+  }, [publicReportToken, currentUser?.uid, userProfile]);
+
   // Role-based inactivity auto-logout watcher:
   // - Senior Super Admin & Headteachers: 6 hours of inactivity
   // - Class, Subject & Basic 9 Mock Teachers: 72 hours (3 days) of inactivity
@@ -2071,7 +2136,7 @@ if (userProfile?.isSeniorSuperUser) {
             theme={theme}
             onToggleTheme={toggleTheme}
             onLogout={handleLogout}
-            onBackToSba={!isBeceMockProfile(userProfile) ? () => setViewingMockPortal(false) : undefined}
+            onBackToSba={!isBeceMockProfile(userProfile) ? closeTeacherMockPortal : undefined}
             onInstitutionUpdate={setInstitution}
           />
         </Suspense>
@@ -2225,7 +2290,7 @@ if (userProfile?.isSeniorSuperUser) {
           {showBeceMocksShortcut && (
             <button
               type="button"
-              onClick={() => setViewingMockPortal(true)}
+              onClick={openTeacherMockPortal}
               className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all shrink-0"
               title="Open Basic 9 BECE Mock Portal"
             >
@@ -2384,7 +2449,7 @@ if (userProfile?.isSeniorSuperUser) {
                 icon: GraduationCap,
                 tone: 'indigo',
                 hidden: !showBeceMocksShortcut,
-                onClick: () => setViewingMockPortal(true),
+                onClick: openTeacherMockPortal,
               },
               {
                 id: 'ask_ai',
@@ -2438,7 +2503,7 @@ if (userProfile?.isSeniorSuperUser) {
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => navigateTeacherTab(tab.id)}
               className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border transition-all whitespace-nowrap flex-shrink-0 ${
                 isActive
                   ? 'border-emerald-500/30 bg-emerald-600 dark:bg-emerald-600 text-white font-bold shadow-sm shadow-emerald-600/20'
@@ -2495,7 +2560,7 @@ if (userProfile?.isSeniorSuperUser) {
             onAddSmsLog={handleAddSmsLog}
             onPublishParentReports={handlePublishParentReports}
             onDeleteParentReports={handleDeleteParentReports}
-            onGoToRoster={() => setActiveTab('roster')}
+            onGoToRoster={() => navigateTeacherTab('roster')}
             isReadOnly={isHistoricalTerm}
           />
         )}
@@ -2610,7 +2675,7 @@ if (userProfile?.isSeniorSuperUser) {
         primaryTabs={teacherMobilePrimaryTabs}
         moreTabs={teacherMobileMoreTabs}
         activeTab={activeTab}
-        onSelectTab={(tabId) => setActiveTab(tabId)}
+        onSelectTab={navigateTeacherTab}
       />
 
       {/* 4. Floating Chat Panel (lazy-loaded only when opened) */}

@@ -84,8 +84,10 @@ export default function MobileHeaderMenu({
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      setOpen(false);
+                      // Call item action synchronously first so route-changing actions cleanly replace
+                      // the open menu's history slot rather than racing with an async history.back().
                       item.onClick?.();
+                      setOpen(false);
                     }}
                     className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors text-left ${toneClass}`}
                   >

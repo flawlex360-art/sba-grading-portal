@@ -22,10 +22,12 @@ export default function MobileBottomNav({
   const isMoreActive = moreTabs.some((t) => t.id === activeTab);
 
   const handlePick = (tabId) => {
-    setMoreOpen(false);
+    // Invoke navigation synchronously BEFORE closing the More sheet so appHistory.pushRoute
+    // cleanly converts the open sheet's history entry into the destination tab without race conditions.
     if (typeof onSelectTab === 'function') {
       onSelectTab(tabId);
     }
+    setMoreOpen(false);
   };
 
   if (keyboardOpen) return null;

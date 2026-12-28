@@ -95,7 +95,7 @@ import {
   resolveValidTab,
 } from '../utils/sessionPersistence';
 import { canSharePdfFiles, shareOrDownloadPdf } from '../utils/mobilePdfShare';
-import { useAndroidBackButton, useDisablePullToRefresh } from '../utils/mobileUxHelpers';
+import { appHistory, useAndroidBackButton, useDisablePullToRefresh } from '../utils/mobileUxHelpers';
 
 const MOCK_TABS = [
   { id: 'home', name: 'Mock Home', icon: LayoutDashboard },
@@ -209,8 +209,45 @@ export default function Basic9MockPortal({
 
   const supportsNativeShare = useMemo(() => canSharePdfFiles(), []);
 
+  const navigateMockTab = (nextTab) => {
+    if (!nextTab || nextTab === activeTab) return;
+    if (embedded) {
+      appHistory.pushRoute(
+        { scope: 'admin', tab: 'bece_mocks', classUid: '', mockTab: nextTab },
+        `#/admin/bece_mocks/${nextTab}`
+      );
+    } else if (onBackToSba) {
+      const parentTab = window.history.state?.route?.tab || 'dashboard';
+      appHistory.pushRoute(
+        { scope: 'teacher', tab: parentTab, mock: true, mockTab: nextTab },
+        `#/mock/${nextTab}`
+      );
+    } else {
+      appHistory.pushRoute(
+        { scope: 'mock', mockTab: nextTab },
+        `#/mock/${nextTab}`
+      );
+    }
+    setActiveTab(nextTab);
+  };
+
+  useEffect(() => {
+    if (!embedded && !onBackToSba && !window.history.state?.__websba) {
+      appHistory.replaceRoute({ scope: 'mock', mockTab: activeTab }, `#/mock/${activeTab}`);
+    }
+    return appHistory.subscribeRoute((route) => {
+      if (!route?.mockTab) return;
+      if (embedded && route.scope === 'admin' && route.tab === 'bece_mocks') {
+        setActiveTab(route.mockTab);
+      } else if (!embedded && onBackToSba && route.scope === 'teacher' && route.mock) {
+        setActiveTab(route.mockTab);
+      } else if (!embedded && !onBackToSba && route.scope === 'mock') {
+        setActiveTab(route.mockTab);
+      }
+    });
+  }, [embedded, Boolean(onBackToSba)]);
+
   useDisablePullToRefresh(activeTab === 'scores');
-  useAndroidBackButton(Boolean(onBackToSba && !embedded), onBackToSba);
   useAndroidBackButton(pdfModalOpen, () => {
     if (!isGeneratingPdf && !isPrintingReports) setPdfModalOpen(false);
   });
@@ -1370,7 +1407,7 @@ export default function Basic9MockPortal({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => navigateMockTab(tab.id)}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all shrink-0 ${
                 isActive
                   ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-sm'

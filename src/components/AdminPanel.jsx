@@ -15,7 +15,7 @@ import MobileHeaderMenu from './MobileHeaderMenu';
 import SchoolCrestImage from './SchoolCrestImage';
 import { BECE_MOCK_ROLE, isBeceMockEnabledForInstitution, isBeceMockProfile } from '../utils/beceMockEngine';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
-import { useAndroidBackButton } from '../utils/mobileUxHelpers';
+import { appHistory, useAndroidBackButton } from '../utils/mobileUxHelpers';
 import { computeClassResults } from '../utils/calculations';
 
 const ReportEditor = lazyWithRetry(() => import('./ReportEditor'));
@@ -100,6 +100,54 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
       patchNavState(adminUser.uid, { adminTab });
     }
   }, [adminUser?.uid, adminTab]);
+
+  const navigateAdminTab = (nextTab) => {
+    if (!nextTab) return;
+    if (nextTab === adminTab) {
+      // Tapping "Overview" while inside a Class Workspace steps cleanly back to Readiness Tracker
+      if (nextTab === 'overview' && window.history.state?.route?.classUid) {
+        appHistory.pushRoute({ scope: 'admin', tab: 'overview', classUid: '' }, '#/admin/overview');
+        window.dispatchEvent(new CustomEvent('websba:admin-overview-home'));
+      }
+      return;
+    }
+    appHistory.pushRoute(
+      { scope: 'admin', tab: nextTab, classUid: '' },
+      `#/admin/${nextTab}`
+    );
+    setAdminTab(nextTab);
+  };
+
+  useEffect(() => {
+    if (!window.history.state?.__websba) {
+      const savedNav = readNavState(adminUser?.uid);
+      if (adminTab === 'overview' && savedNav.adminSelectedClassUid) {
+        const wsTab = resolveValidTab(savedNav.adminWorkspaceTab, VALID_WORKSPACE_TABS, 'positions');
+        appHistory.replaceRoute(
+          {
+            scope: 'admin',
+            tab: 'overview',
+            classUid: savedNav.adminSelectedClassUid,
+            wsTab,
+            subjectKey: savedNav.adminWorkspaceSubjectKey || '',
+          },
+          `#/admin/overview/class/${savedNav.adminSelectedClassUid}/${wsTab}`
+        );
+      } else {
+        appHistory.replaceRoute(
+          { scope: 'admin', tab: adminTab, classUid: '' },
+          `#/admin/${adminTab}`
+        );
+      }
+    }
+
+    return appHistory.subscribeRoute((route) => {
+      if (route?.scope !== 'admin') return;
+      if (route.tab) {
+        setAdminTab(route.tab);
+      }
+    });
+  }, [adminUser?.uid]);
 
   const handlePackageSaved = (updated) => {
     const next = institution ? { ...institution, ...updated } : updated;
@@ -461,7 +509,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
             return (
               <button
                 key={tab.id}
-                onClick={() => setAdminTab(tab.id)}
+                onClick={() => navigateAdminTab(tab.id)}
                 className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border transition-all whitespace-nowrap flex-shrink-0 ${
                   isActive
                     ? 'border-emerald-500/30 bg-emerald-600 dark:bg-emerald-600 text-white font-bold shadow-sm shadow-emerald-600/20'
@@ -487,7 +535,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               onSaveTermDefaults={handleSaveSchoolTermDefaults}
               onOpenSubjectManagement={(teacher) => {
                 setEditingSubjectTeacherId(teacher.uid);
-                setAdminTab('subjects');
+                navigateAdminTab('subjects');
               }}
             />
           )}
@@ -554,7 +602,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           primaryTabs={mobilePrimaryTabs}
           moreTabs={mobileMoreTabs}
           activeTab={effectiveAdminTab}
-          onSelectTab={(tabId) => setAdminTab(tabId)}
+          onSelectTab={navigateAdminTab}
         />
             </>
           );
@@ -3080,6 +3128,51 @@ function AdminOverviewTab({
   const [selectedTerm, setSelectedTerm] = useState(restoredWorkspaceTerm);
   const [readinessTerm, setReadinessTerm] = useState(restoredReadinessTerm);
   const hasRestoredWorkspaceRef = useRef(false);
+  const overviewReturnIdxRef = useRef(null);
+  const classDataRef = useRef(classData);
+  classDataRef.current = classData;
+
+  useEffect(() => {
+    const unsubRoute = appHistory.subscribeRoute((route) => {
+      if (route?.scope !== 'admin' || route.tab !== 'overview') return;
+      if (!route.classUid) {
+        setSelectedClass(null);
+        setWorkspaceInitialTab('positions');
+        setWorkspaceInitialSubjectKey('');
+        if (adminUser?.uid) {
+          patchNavState(adminUser.uid, {
+            adminSelectedClassUid: '',
+            adminWorkspaceTab: 'positions',
+            adminWorkspaceSubjectKey: '',
+          });
+        }
+        return;
+      }
+      const match = classDataRef.current.find((c) => c.uid === route.classUid);
+      if (match) {
+        setWorkspaceInitialTab(route.wsTab || 'positions');
+        setWorkspaceInitialSubjectKey(route.subjectKey || '');
+        setSelectedClass(match);
+      }
+    });
+    const handleOverviewHome = () => {
+      setSelectedClass(null);
+      setWorkspaceInitialTab('positions');
+      setWorkspaceInitialSubjectKey('');
+      if (adminUser?.uid) {
+        patchNavState(adminUser.uid, {
+          adminSelectedClassUid: '',
+          adminWorkspaceTab: 'positions',
+          adminWorkspaceSubjectKey: '',
+        });
+      }
+    };
+    window.addEventListener('websba:admin-overview-home', handleOverviewHome);
+    return () => {
+      unsubRoute();
+      window.removeEventListener('websba:admin-overview-home', handleOverviewHome);
+    };
+  }, [adminUser?.uid]);
 
   useEffect(() => {
     const nextActive = institution?.activeTerm || 'Term 1';
@@ -3217,9 +3310,6 @@ function AdminOverviewTab({
           }
         }}
         onBack={() => {
-          setSelectedClass(null);
-          setWorkspaceInitialTab('positions');
-          setWorkspaceInitialSubjectKey('');
           if (adminUser?.uid) {
             patchNavState(adminUser.uid, {
               adminSelectedClassUid: '',
@@ -3232,6 +3322,15 @@ function AdminOverviewTab({
             if (document.documentElement) document.documentElement.scrollTop = 0;
             if (document.body) document.body.scrollTop = 0;
           }
+          const returnIdx = overviewReturnIdxRef.current;
+          overviewReturnIdxRef.current = null;
+          if (returnIdx !== null && appHistory.rewindToIdx(returnIdx)) {
+            return;
+          }
+          appHistory.pushRoute({ scope: 'admin', tab: 'overview', classUid: '' }, '#/admin/overview');
+          setSelectedClass(null);
+          setWorkspaceInitialTab('positions');
+          setWorkspaceInitialSubjectKey('');
         }}
         initialTab={workspaceInitialTab}
         initialSubjectKey={workspaceInitialSubjectKey}
@@ -3387,6 +3486,11 @@ function AdminOverviewTab({
             <div
               key={rc.uid}
               onClick={() => {
+                overviewReturnIdxRef.current = appHistory.getCurrentIdx();
+                appHistory.pushRoute(
+                  { scope: 'admin', tab: 'overview', classUid: c.uid, wsTab: 'positions', subjectKey: '' },
+                  `#/admin/overview/class/${c.uid}/positions`
+                );
                 setSelectedTerm(readiness.termKey);
                 setWorkspaceInitialTab('positions');
                 setWorkspaceInitialSubjectKey('');
@@ -3449,6 +3553,11 @@ function AdminOverviewTab({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              overviewReturnIdxRef.current = appHistory.getCurrentIdx();
+                              appHistory.pushRoute(
+                                { scope: 'admin', tab: 'overview', classUid: c.uid, wsTab: 'gradebook', subjectKey: s.key },
+                                `#/admin/overview/class/${c.uid}/gradebook`
+                              );
                               setSelectedTerm(readiness.termKey);
                               setWorkspaceInitialTab('gradebook');
                               setWorkspaceInitialSubjectKey(s.key);
