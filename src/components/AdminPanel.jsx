@@ -3122,6 +3122,11 @@ function AdminOverviewTab({
           setSelectedClass(null);
           setWorkspaceInitialTab('positions');
           setWorkspaceInitialSubjectKey('');
+          if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+            if (document.documentElement) document.documentElement.scrollTop = 0;
+            if (document.body) document.body.scrollTop = 0;
+          }
         }}
         initialTab={workspaceInitialTab}
         initialSubjectKey={workspaceInitialSubjectKey}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -123,6 +123,20 @@ export default function AdminClassWorkspace({
   useEffect(() => {
     setJumpSubjectKey(initialSubjectKey || '');
   }, [initialSubjectKey, selectedClass?.uid]);
+
+  // Always start at the top of the page when entering the class workspace, switching classes, or changing class tabs
+  // (keyed strictly on selectedClass?.uid and activeTab so live saves/snapshots never disrupt scroll position)
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const scrollToTop = () => {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      if (document.documentElement) document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+    };
+    scrollToTop();
+    const rafId = window.requestAnimationFrame(scrollToTop);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [selectedClass?.uid, activeTab]);
 
   const classUid = selectedClass?.uid || '';
   const schoolData = selectedClass?.schoolData || null;
