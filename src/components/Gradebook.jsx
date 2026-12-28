@@ -3,6 +3,7 @@ import { Save, FileSpreadsheet, Check, Lock, AlertTriangle, CloudOff, Loader2, U
 import toast from 'react-hot-toast';
 import { getOrdinalSuffix, calculateStudentSubjectScores } from '../utils/calculations';
 import ExamAbsenteesModal from './ExamAbsenteesModal';
+import { useDisablePullToRefresh } from '../utils/mobileUxHelpers';
 import {
   getNextCellOnKeyDown,
   getCellInputKey,
@@ -63,6 +64,57 @@ export default function Gradebook({
   const inputRefs = useRef({});
   const tableContainerRef = useRef(null);
   const justFocusedCellRef = useRef(null);
+  const examLongPressTimerRef = useRef(null);
+  const examLongPressOriginRef = useRef({ x: 0, y: 0 });
+
+  useDisablePullToRefresh(!isReadOnly);
+
+  const clearExamLongPress = () => {
+    if (examLongPressTimerRef.current) {
+      clearTimeout(examLongPressTimerRef.current);
+      examLongPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearExamLongPress(), []);
+
+  const handleExamTouchStart = (e, row) => {
+    if (isReadOnly) return;
+    clearExamLongPress();
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    examLongPressOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    examLongPressTimerRef.current = setTimeout(() => {
+      examLongPressTimerRef.current = null;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(35);
+        }
+      } catch {}
+      const nextVal = row.examAbsent ? '' : 'A';
+      handleInputChange(row.sn, 'exams', nextVal);
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      toast(
+        row.examAbsent
+          ? `Cleared ABS for ${row.name}`
+          : `${row.name} marked ABS (Exam Absent)`,
+        { id: `abs-toggle-${row.sn}`, duration: 2200 }
+      );
+    }, 550);
+  };
+
+  const handleExamTouchMove = (e) => {
+    if (!examLongPressTimerRef.current) return;
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - examLongPressOriginRef.current.x);
+    const dy = Math.abs(touch.clientY - examLongPressOriginRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearExamLongPress();
+    }
+  };
 
   activeTabKeyRef.current = activeTab.key;
   latestPropsRef.current = { onSave, isReadOnly };
@@ -525,7 +577,7 @@ export default function Gradebook({
                 ? (readOnlyReason === 'locked'
                     ? "Marks for this term are locked by the Headteacher. Ask your Headteacher to unlock if a correction is needed."
                     : "This term is archived and cannot be edited. Click a learner to highlight their row.")
-                : "Calculations update in real time and batch-save automatically. Type 'A' in Exam or use Absentees to mark exam absentees."}
+                : "Calculations update in real time and batch-save automatically. Type 'A' (or hold Exam cell on mobile) / tap Absentees to mark exam absentees."}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -568,12 +620,12 @@ export default function Gradebook({
           </div>
         </div>
 
-        <div ref={tableContainerRef} className="overflow-x-auto max-h-[500px]">
+        <div ref={tableContainerRef} className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse gradebook-table">
-            <thead className="sticky top-0 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 font-semibold select-none z-10 text-center">
+            <thead className="bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 font-semibold select-none text-center">
               <tr>
-                <th className="px-3 py-2 w-12 text-center" rowSpan={2}>S/N</th>
-                <th className="px-3 py-2 text-left min-w-[200px]" rowSpan={2}>NAMES OF LEARNERS</th>
+                <th className="hidden sm:table-cell px-3 py-2 w-12 text-center" rowSpan={2}>S/N</th>
+                <th className="sticky left-0 z-20 bg-zinc-100 dark:bg-zinc-900 sticky-name-col px-2.5 sm:px-3 py-2 text-left min-w-[132px] max-w-[152px] sm:min-w-[200px] sm:max-w-none" rowSpan={2}>NAMES OF LEARNERS</th>
                 <th className="px-2 py-1.5 border-b border-zinc-200 dark:border-zinc-800" colSpan={4}>SCHOOL BASED ASSESSMENT (SBA)</th>
                 <th className="px-3 py-2 w-20" rowSpan={2}>SBA TOTAL<br/>(100)</th>
                 <th className="px-3 py-2 w-20" rowSpan={2}>SBA SCALED<br/>(50)</th>
@@ -611,7 +663,7 @@ export default function Gradebook({
                     }`}
                   >
                     <td
-                      className={`px-3 py-2 text-center font-mono cursor-pointer select-none transition-colors ${
+                      className={`hidden sm:table-cell px-3 py-2 text-center font-mono cursor-pointer select-none transition-colors ${
                         isSelected
                           ? 'font-bold text-blue-700 dark:text-blue-200'
                           : 'font-medium text-zinc-500'
@@ -620,12 +672,19 @@ export default function Gradebook({
                       {row.sn}
                     </td>
                     <td
-                      className={`px-3 py-2 text-left font-semibold min-w-[150px] cursor-pointer transition-colors ${
-                        isSelected ? 'text-blue-950 dark:text-blue-100' : ''
+                      className={`sticky left-0 z-10 sticky-name-col px-2.5 sm:px-3 py-2 text-left font-semibold min-w-[132px] max-w-[152px] sm:min-w-[200px] sm:max-w-[240px] cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-blue-100 dark:bg-[#172554] text-blue-950 dark:text-blue-100'
+                          : 'bg-white dark:bg-[#0c0c0f] text-zinc-900 dark:text-zinc-100'
                       }`}
                       title={row.name}
                     >
-                      {row.name}
+                      <div className="flex items-baseline gap-1 min-w-0">
+                        <span className={`sm:hidden text-[10px] font-mono shrink-0 ${isSelected ? 'font-bold text-blue-700 dark:text-blue-300' : 'text-zinc-400'}`}>
+                          {row.sn}.
+                        </span>
+                        <span className="truncate sm:whitespace-normal leading-snug">{row.name}</span>
+                      </div>
                     </td>
                     <td className="px-1 py-1 border-r border-zinc-100 dark:border-zinc-800/30">
                       <input
@@ -713,6 +772,10 @@ export default function Gradebook({
                         onMouseDown={(e) => handleCellMouseDown(e, row.sn, 'exams')}
                         onFocus={(e) => handleCellFocus(e, row.sn)}
                         onMouseUp={(e) => handleCellMouseUp(e, row.sn, 'exams')}
+                        onTouchStart={(e) => handleExamTouchStart(e, row)}
+                        onTouchMove={handleExamTouchMove}
+                        onTouchEnd={clearExamLongPress}
+                        onTouchCancel={clearExamLongPress}
                         onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 'exams')}
                         onChange={(e) => handleInputChange(row.sn, 'exams', e.target.value)}
                         onBlur={handleBlur}

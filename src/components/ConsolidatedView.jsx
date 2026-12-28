@@ -11,6 +11,7 @@ import {
   Loader2,
   FileText,
   Archive,
+  Share2,
   X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -36,6 +37,8 @@ import {
 } from '../utils/termlyArchivePdfGenerator';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import SchoolCrestImage from './SchoolCrestImage';
+import { canSharePdfFiles, shareOrDownloadPdf } from '../utils/mobilePdfShare';
+import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 
 const DEFAULT_JHS_HEADERS = JHS_SUBJECTS_LIST
   .filter((s) => s.key !== 'FRENCH' && s.key !== 'ARABIC')
@@ -78,6 +81,11 @@ export default function ConsolidatedView({
   const pdfCooldownRef = useRef(0);
   const archiveLockRef = useRef(false);
   const archiveCooldownRef = useRef(0);
+  const supportsNativeShare = useMemo(() => canSharePdfFiles(), []);
+
+  useAndroidBackButton(archiveConfirmOpen, () => {
+    if (!isSavingArchive) setArchiveConfirmOpen(false);
+  });
 
   const isMaleGender = (g) => {
     const u = String(g || '').trim().toUpperCase();
@@ -245,14 +253,14 @@ export default function ConsolidatedView({
     };
   }, [computedResults, SUBJECT_HEADERS, isKgMode]);
 
-  const handleSaveBroadsheetPdf = async () => {
+  const handleSaveBroadsheetPdf = async ({ share = false } = {}) => {
     if (pdfLockRef.current || isSavingPdf) return;
     if (activeBroadsheetModel.rankedRows.length === 0) {
       toast.error('No learner records available to save.');
       return;
     }
     const now = Date.now();
-    if (now < pdfCooldownRef.current) {
+    if (!share && now < pdfCooldownRef.current) {
       toast('Broadsheet PDF already downloaded. Wait a moment before saving again.');
       return;
     }
@@ -262,10 +270,21 @@ export default function ConsolidatedView({
     try {
       const res = await generateClassBroadsheetPdf({
         model: activeBroadsheetModel,
-        download: true,
+        download: !share,
       });
       pdfCooldownRef.current = Date.now() + 2500;
-      toast.success(`Saved ${res.filename} to your device!`);
+      if (share) {
+        const shareRes = await shareOrDownloadPdf({
+          pdf: res.pdf,
+          filename: res.filename,
+          title: `${activeBroadsheetModel.header.classLevel} Broadsheet`,
+          text: `${activeBroadsheetModel.header.schoolName} — ${activeBroadsheetModel.header.classLevel} ${activeBroadsheetModel.header.term} Broadsheet`,
+        });
+        if (shareRes.outcome === 'shared') toast.success(`Shared ${res.filename}`);
+        else if (shareRes.outcome === 'downloaded') toast.success(`Saved ${res.filename} to your device!`);
+      } else {
+        toast.success(`Saved ${res.filename} to your device!`);
+      }
     } catch (err) {
       console.error('Broadsheet PDF export failed:', err);
       toast.error(err?.message || 'Could not save Broadsheet PDF.');
@@ -301,18 +320,29 @@ export default function ConsolidatedView({
     setArchiveConfirmOpen(true);
   };
 
-  const handleConfirmSaveArchivePdf = async () => {
+  const handleConfirmSaveArchivePdf = async ({ share = false } = {}) => {
     if (archiveLockRef.current || isSavingArchive) return;
     archiveLockRef.current = true;
     setIsSavingArchive(true);
     try {
       const res = await generateTermlyArchivePdf({
         model: termlyArchiveModel,
-        download: true,
+        download: !share,
       });
       archiveCooldownRef.current = Date.now() + 2500;
       setArchiveConfirmOpen(false);
-      toast.success(`Saved ${res.filename} (${res.pageCount} A4 Landscape sheets)!`);
+      if (share) {
+        const shareRes = await shareOrDownloadPdf({
+          pdf: res.pdf,
+          filename: res.filename,
+          title: `${termlyArchiveModel.header.classLevel} Termly Record (${termlyArchiveModel.header.term})`,
+          text: `${termlyArchiveModel.header.schoolName} — ${termlyArchiveModel.header.classLevel} ${termlyArchiveModel.header.term} (${termlyArchiveModel.header.academicYear})`,
+        });
+        if (shareRes.outcome === 'shared') toast.success(`Shared ${res.filename}`);
+        else if (shareRes.outcome === 'downloaded') toast.success(`Saved ${res.filename} (${res.pageCount} A4 Landscape sheets)!`);
+      } else {
+        toast.success(`Saved ${res.filename} (${res.pageCount} A4 Landscape sheets)!`);
+      }
     } catch (err) {
       console.error('Termly Archive PDF export failed:', err);
       toast.error(err?.message || 'Could not save Termly Record PDF.');
@@ -776,13 +806,25 @@ export default function ConsolidatedView({
           </button>
           <button
             type="button"
-            onClick={handleSaveBroadsheetPdf}
+            onClick={() => handleSaveBroadsheetPdf({ share: false })}
             disabled={isSavingPdf || bs.rankedRows.length === 0}
             className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
           >
             {isSavingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             {isSavingPdf ? 'Saving PDF...' : 'Save Broadsheet PDF'}
           </button>
+          {supportsNativeShare && (
+            <button
+              type="button"
+              onClick={() => handleSaveBroadsheetPdf({ share: true })}
+              disabled={isSavingPdf || bs.rankedRows.length === 0}
+              className="bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-lg px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+              title="Share Broadsheet PDF on WhatsApp or Drive"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              Share
+            </button>
+          )}
           <button
             type="button"
             onClick={handlePrintBroadsheet}
@@ -986,7 +1028,7 @@ export default function ConsolidatedView({
           aria-modal="true"
           aria-labelledby="archive-confirm-title"
         >
-          <div className="bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-4">
+          <div className="bg-white dark:bg-[#121214] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl max-w-md w-full modal-max-h overflow-y-auto p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
@@ -1048,7 +1090,7 @@ export default function ConsolidatedView({
               </li>
             </ul>
 
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setArchiveConfirmOpen(false)}
@@ -1057,9 +1099,20 @@ export default function ConsolidatedView({
               >
                 Cancel
               </button>
+              {supportsNativeShare && (
+                <button
+                  type="button"
+                  onClick={() => handleConfirmSaveArchivePdf({ share: true })}
+                  disabled={isSavingArchive}
+                  className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share PDF
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleConfirmSaveArchivePdf}
+                onClick={() => handleConfirmSaveArchivePdf({ share: false })}
                 disabled={isSavingArchive}
                 className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
               >

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Check, ChevronDown, ChevronRight, Lock, Save, Search, Sparkles, Loader2, CloudOff, AlertTriangle, UserX } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ExamAbsenteesModal from './ExamAbsenteesModal';
+import { useDisablePullToRefresh } from '../utils/mobileUxHelpers';
 import {
   KG_LEARNING_AREAS,
   KG_PROFICIENCY_SCALE,
@@ -78,6 +79,8 @@ export default function KgAssessmentBook({
 
   activeTabKeyRef.current = activeTab?.key || '';
   latestPropsRef.current = { onSave, isReadOnly };
+
+  useDisablePullToRefresh(!isReadOnly);
 
   // Report active learning area changes upward so page refreshes restore the exact area
   useEffect(() => {

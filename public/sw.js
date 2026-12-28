@@ -1,4 +1,4 @@
-const CACHE_NAME = 'websba-shell-v1';
+const CACHE_NAME = 'websba-shell-v2';
 const PRECACHE_URLS = [
   '/',
   '/index.html',

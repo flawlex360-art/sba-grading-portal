@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen, Download, X, ShieldCheck } from 'lucide-react';
+import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen, Download, Share2, X, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ReportCard from './ReportCard';
 import ReportPaperPreview from './ReportPaperPreview';
@@ -8,6 +8,8 @@ import {
   generateReportCardsPdf,
   buildReportPdfSummary,
 } from '../utils/reportCardPdfGenerator';
+import { canSharePdfFiles, shareOrDownloadPdf } from '../utils/mobilePdfShare';
+import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 import {
   SCHOOL_LEVELS,
   KG_PROFICIENCY_SCALE,
@@ -295,10 +297,10 @@ export default function ReportEditor({
     setPdfModalOpen(true);
   };
 
-  const handleConfirmPdfDownload = async () => {
+  const handleConfirmPdfDownload = async ({ share = false } = {}) => {
     if (pdfLockRef.current || isGeneratingPdf) return;
     const now = Date.now();
-    if (now < pdfCooldownUntilRef.current) {
+    if (!share && now < pdfCooldownUntilRef.current) {
       toast('PDF already downloaded. Wait a moment before downloading again.', {
         id: 'pdf-cooldown',
         duration: 2500,
@@ -342,16 +344,32 @@ export default function ReportEditor({
         institution,
         pageMode: summary.pageMode,
         promotionMap,
-        download: true,
+        download: !share,
         filename: summary.filename,
       });
 
       pdfCooldownUntilRef.current = Date.now() + 3000;
       setPdfModalOpen(false);
-      toast.success(`Saved ${result.filename} (${result.pageCount} pages)`, {
-        id: toastId,
-        duration: 5000,
-      });
+
+      if (share) {
+        toast.dismiss(toastId);
+        const shareRes = await shareOrDownloadPdf({
+          pdf: result.pdf,
+          filename: result.filename,
+          title: `${metadata?.classLevel || 'Class'} Report Cards (${viewingTerm})`,
+          text: `${institution?.schoolName || metadata?.schoolName || ''} — ${metadata?.classLevel || 'Class'} ${viewingTerm} Report Cards`,
+        });
+        if (shareRes.outcome === 'shared') {
+          toast.success(`Shared ${result.filename}`);
+        } else if (shareRes.outcome === 'downloaded') {
+          toast.success(`Saved ${result.filename} (${result.pageCount} pages)`);
+        }
+      } else {
+        toast.success(`Saved ${result.filename} (${result.pageCount} pages)`, {
+          id: toastId,
+          duration: 5000,
+        });
+      }
     } catch (err) {
       console.error('PDF generation failed:', err);
       toast.error(err?.message || 'Failed to generate PDF. Please try again.', { id: toastId });
@@ -360,6 +378,11 @@ export default function ReportEditor({
       setIsGeneratingPdf(false);
     }
   };
+
+  useAndroidBackButton(pdfModalOpen, () => {
+    if (!isGeneratingPdf) setPdfModalOpen(false);
+  });
+  const supportsNativeShare = useMemo(() => canSharePdfFiles(), []);
 
   // Filter students based on search query
   const filteredStudents = students.filter(s =>
@@ -944,7 +967,7 @@ export default function ReportEditor({
               role="dialog"
               aria-modal="true"
               aria-labelledby="save-pdf-modal-title"
-              className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 space-y-5"
+              className="w-full max-w-md modal-max-h overflow-y-auto bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 space-y-5"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Header */}
@@ -1074,19 +1097,30 @@ export default function ReportEditor({
               </div>
 
               {/* Actions */}
-              <div className="flex items-center justify-end gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   disabled={isGeneratingPdf}
                   onClick={() => setPdfModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
                 >
                   Cancel
                 </button>
+                {supportsNativeShare && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingPdf || modalSummary.learnerCount === 0}
+                    onClick={() => handleConfirmPdfDownload({ share: true })}
+                    className="px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    Share PDF
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isGeneratingPdf || modalSummary.learnerCount === 0}
-                  onClick={handleConfirmPdfDownload}
+                  onClick={() => handleConfirmPdfDownload({ share: false })}
                   className="px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isGeneratingPdf ? (
@@ -1097,7 +1131,7 @@ export default function ReportEditor({
                   ) : (
                     <>
                       <Download className="w-3.5 h-3.5" />
-                      Confirm &amp; Download PDF
+                      Download PDF
                     </>
                   )}
                 </button>

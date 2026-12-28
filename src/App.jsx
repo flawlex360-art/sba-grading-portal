@@ -1,27 +1,42 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { LayoutDashboard, Users, FileSpreadsheet, Award, FileCode, Settings, Sun, Moon, Bot, Key, LogOut, Shield, ChevronDown, TrendingUp, MessageSquare, GraduationCap, Lock } from 'lucide-react';
-import Dashboard from './components/Dashboard';
-import Roster from './components/Roster';
-import ParentsSmsTab from './components/ParentsSmsTab';
-import PublicParentReportView from './components/PublicParentReportView';
-import Basic9MockPortal from './components/Basic9MockPortal';
 import { NetworkSyncBanner, PwaInstallButton } from './components/NetworkSyncBanner';
-import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockEnabledForInstitution, isBeceMockProfile } from './utils/beceMockEngine';
-import Gradebook from './components/Gradebook';
-import KgAssessmentBook from './components/KgAssessmentBook';
-import ConsolidatedView from './components/ConsolidatedView';
-import ConsolidatedRecords from './components/ConsolidatedRecords';
-import DropLists from './components/DropLists';
-import ReportEditor from './components/ReportEditor';
-import ChatPanel from './components/ChatPanel';
-import ReportCard from './components/ReportCard';
-import Login from './components/Login';
-import AdminPanel from './components/AdminPanel';
-import SeniorSuperUserPanel from './components/SeniorSuperUserPanel';
+import MobileBottomNav from './components/MobileBottomNav';
+import MobileHeaderMenu from './components/MobileHeaderMenu';
 import SchoolCrestImage from './components/SchoolCrestImage';
-import { exportYearlyData } from './utils/excelExport';
-import TrendAnalysis from './components/TrendAnalysis';
+import { BECE_MOCK_ROLE, isBasic9ClassName, isBeceMockEnabledForInstitution, isBeceMockProfile } from './utils/beceMockEngine';
+import { lazyWithRetry } from './utils/lazyWithRetry';
+import { useAndroidBackButton } from './utils/mobileUxHelpers';
 import { computeClassResults } from './utils/calculations';
+
+// Code-split portals & heavy views so parents opening SMS links and teachers on slow mobile data
+// download only the screen they actually need.
+const Dashboard = lazyWithRetry(() => import('./components/Dashboard'));
+const Roster = lazyWithRetry(() => import('./components/Roster'));
+const ParentsSmsTab = lazyWithRetry(() => import('./components/ParentsSmsTab'));
+const PublicParentReportView = lazyWithRetry(() => import('./components/PublicParentReportView'));
+const Basic9MockPortal = lazyWithRetry(() => import('./components/Basic9MockPortal'));
+const Gradebook = lazyWithRetry(() => import('./components/Gradebook'));
+const KgAssessmentBook = lazyWithRetry(() => import('./components/KgAssessmentBook'));
+const ConsolidatedView = lazyWithRetry(() => import('./components/ConsolidatedView'));
+const ConsolidatedRecords = lazyWithRetry(() => import('./components/ConsolidatedRecords'));
+const DropLists = lazyWithRetry(() => import('./components/DropLists'));
+const ReportEditor = lazyWithRetry(() => import('./components/ReportEditor'));
+const ChatPanel = lazyWithRetry(() => import('./components/ChatPanel'));
+const ReportCard = lazyWithRetry(() => import('./components/ReportCard'));
+const Login = lazyWithRetry(() => import('./components/Login'));
+const AdminPanel = lazyWithRetry(() => import('./components/AdminPanel'));
+const SeniorSuperUserPanel = lazyWithRetry(() => import('./components/SeniorSuperUserPanel'));
+const TrendAnalysis = lazyWithRetry(() => import('./components/TrendAnalysis'));
+
+function PortalLoadingFallback({ label = 'Loading...' }) {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[45vh] gap-3 p-6">
+      <div className="w-7 h-7 rounded-full border-[3px] border-zinc-200 dark:border-zinc-800 border-t-emerald-600 animate-spin" />
+      <span className="text-xs text-zinc-500 font-semibold tracking-wide">{label}</span>
+    </div>
+  );
+}
 import { SCHOOL_LEVELS, DEFAULT_KG_SUBJECT_MAP, filterActiveSubjectsForLevel, resolveSchoolLevel, isJhsClass } from './constants/curriculum';
 import {
   DEFAULT_CONDUCT,
@@ -185,6 +200,7 @@ export default function App() {
   // API Key & Chat states
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
   const [isChatOpen, setIsChatOpen] = useState(false);
+  useAndroidBackButton(isChatOpen, () => setIsChatOpen(false));
 
   const [printAll, setPrintAll] = useState(false);
   const [printSingleStudent, setPrintSingleStudent] = useState(null);
@@ -1716,7 +1732,8 @@ export default function App() {
     }
   };
 
-  const handleExportYearlyData = () => {
+  const handleExportYearlyData = async () => {
+    const { exportYearlyData } = await import('./utils/excelExport');
     exportYearlyData(termData, metadata, teacherSubjects);
   };
 
@@ -1912,7 +1929,11 @@ export default function App() {
 
   // 0. Public mobile Parent Report route (/r/<token>) — bypasses teacher login
   if (publicReportToken) {
-    return <PublicParentReportView token={publicReportToken} />;
+    return (
+      <Suspense fallback={<PortalLoadingFallback label="Opening Official Report Card..." />}>
+        <PublicParentReportView token={publicReportToken} />
+      </Suspense>
+    );
   }
 
   // 1. Loading screen
@@ -1931,17 +1952,19 @@ export default function App() {
   if (!currentUser) {
     return (
       <>
-        <Login
-          onLoginSuccess={(user) => {
-            if (user?.uid) {
-              clearNavState(user.uid);
-              touchLastActivity(user.uid);
-            }
-            setViewingMockPortal(false);
-            setActiveTab('dashboard');
-            setCurrentUser(user);
-          }}
-        />
+        <Suspense fallback={<PortalLoadingFallback label="Loading Sign In..." />}>
+          <Login
+            onLoginSuccess={(user) => {
+              if (user?.uid) {
+                clearNavState(user.uid);
+                touchLastActivity(user.uid);
+              }
+              setViewingMockPortal(false);
+              setActiveTab('dashboard');
+              setCurrentUser(user);
+            }}
+          />
+        </Suspense>
         <Toaster
           position="top-center"
           toastOptions={{
@@ -1962,7 +1985,9 @@ export default function App() {
 if (userProfile?.isSeniorSuperUser) {
   return (
     <>
-      <SeniorSuperUserPanel currentUser={currentUser} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />
+      <Suspense fallback={<PortalLoadingFallback label="Loading System Dashboard..." />}>
+        <SeniorSuperUserPanel currentUser={currentUser} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />
+      </Suspense>
       <Toaster
         position="top-center"
         toastOptions={{
@@ -1983,7 +2008,9 @@ if (userProfile?.isSeniorSuperUser) {
   if (userProfile?.isAdmin) {
     return (
       <>
-        <AdminPanel adminUser={currentUser} institution={institution} onInstitutionUpdate={setInstitution} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />
+        <Suspense fallback={<PortalLoadingFallback label="Loading Administrator Panel..." />}>
+          <AdminPanel adminUser={currentUser} institution={institution} onInstitutionUpdate={setInstitution} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />
+        </Suspense>
         <Toaster 
           position="top-center" 
           toastOptions={{
@@ -2035,17 +2062,19 @@ if (userProfile?.isSeniorSuperUser) {
     const targetMockUid = isBeceMockProfile(userProfile) ? currentUser.uid : schoolMockDocUid;
     return (
       <>
-        <Basic9MockPortal
-          mockDocUid={targetMockUid}
-          institution={institution}
-          currentUser={currentUser}
-          embedded={false}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onLogout={handleLogout}
-          onBackToSba={!isBeceMockProfile(userProfile) ? () => setViewingMockPortal(false) : undefined}
-          onInstitutionUpdate={setInstitution}
-        />
+        <Suspense fallback={<PortalLoadingFallback label="Loading Basic 9 Mock Portal..." />}>
+          <Basic9MockPortal
+            mockDocUid={targetMockUid}
+            institution={institution}
+            currentUser={currentUser}
+            embedded={false}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onLogout={handleLogout}
+            onBackToSba={!isBeceMockProfile(userProfile) ? () => setViewingMockPortal(false) : undefined}
+            onInstitutionUpdate={setInstitution}
+          />
+        </Suspense>
         <Toaster
           position="top-center"
           toastOptions={{
@@ -2130,54 +2159,83 @@ if (userProfile?.isSeniorSuperUser) {
       }
     : metadata;
   const resolvedTabs = isKgMode
-    ? MAIN_TABS.map(t => (t.id === 'gradebook' ? { ...t, name: 'Progress Book' } : t))
+    ? MAIN_TABS.map(t => (t.id === 'gradebook' ? { ...t, name: 'Progress Book', shortLabel: 'Progress' } : t))
     : MAIN_TABS;
   const visibleTabs = isSubjectTeacherMode
     ? resolvedTabs.filter(t => t.id === 'gradebook' || t.id === 'reports' || t.id === 'trends')
     : resolvedTabs;
 
+  const showBeceMocksShortcut =
+    !isSubjectTeacherMode &&
+    isMockFeatureEnabled &&
+    Boolean(schoolMockDocUid) &&
+    isBasic9ClassName(activeClassEntry?.className || metadata?.classLevel || userProfile?.assignedClass);
+
+  const teacherMobilePrimaryIds = isSubjectTeacherMode
+    ? ['gradebook', 'reports', 'trends']
+    : ['dashboard', 'roster', 'gradebook', 'reports'];
+  const teacherShortLabels = {
+    dashboard: 'Home',
+    roster: 'Roster',
+    gradebook: isKgMode ? 'Progress' : 'Gradebook',
+    reports: 'Reports',
+    trends: 'Trends',
+  };
+  const teacherMobilePrimaryTabs = teacherMobilePrimaryIds
+    .map((id) => visibleTabs.find((t) => t.id === id))
+    .filter(Boolean)
+    .map((t) => ({ ...t, shortLabel: teacherShortLabels[t.id] || t.name }));
+  const teacherMobileMoreTabs = isSubjectTeacherMode
+    ? []
+    : visibleTabs.filter((t) => !teacherMobilePrimaryIds.includes(t.id));
+
   return (
     <>
       <div className={`min-h-screen bg-zinc-50 dark:bg-[#09090b] transition-colors duration-300 flex flex-col ${isPrinting ? 'no-print hidden-for-print' : ''}`}>
       
-      {/* 1. Header Bar */}
-      <header className="glass-panel sticky top-0 z-40 px-3 md:px-6 py-2.5 md:py-4 flex flex-wrap sm:flex-nowrap items-center justify-between no-print shadow-sm gap-2">
-        <div className="flex items-center gap-2.5 min-w-[140px] flex-1">
+      {/* 1. Header Bar — Desktop unchanged; Mobile stays compact with a ⋮ overflow menu */}
+      <header className="glass-panel sticky top-0 z-40 px-3 md:px-6 py-2.5 md:py-4 flex items-center justify-between no-print shadow-sm gap-2">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
           {institution?.schoolCrestUrl && (
-            <SchoolCrestImage src={institution.schoolCrestUrl} className="w-8 h-8 object-contain select-none bg-white rounded shadow-sm p-0.5 shrink-0" alt="School Crest" />
+            <SchoolCrestImage src={institution.schoolCrestUrl} className="w-7 h-7 sm:w-8 sm:h-8 object-contain select-none bg-white rounded shadow-sm p-0.5 shrink-0" alt="School Crest" />
           )}
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm sm:text-md font-black tracking-wider text-zinc-900 dark:text-white truncate">
-                SBA Portal
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <h1 className="text-xs sm:text-sm md:text-md font-black tracking-wider text-zinc-900 dark:text-white truncate">
+                <span className="md:hidden">{activeClassEntry?.className || metadata.classLevel || 'SBA Portal'}</span>
+                <span className="hidden md:inline">SBA Portal</span>
               </h1>
               {isSubjectTeacherMode && (
-                <span className="text-[9px] bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800 px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wider shrink-0">
-                  Subject Teacher
+                <span className="text-[9px] bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800 px-1.5 sm:px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wider shrink-0">
+                  <span className="md:hidden">Subj</span>
+                  <span className="hidden md:inline">Subject Teacher</span>
                 </span>
               )}
             </div>
-            <p className="text-[9px] sm:text-[10px] text-zinc-400 font-bold uppercase leading-tight line-clamp-2 sm:line-clamp-none">
-              {metadata.schoolName} — {activeClassEntry?.className || metadata.classLevel}
+            <p className="text-[9px] sm:text-[10px] text-zinc-400 font-bold uppercase leading-tight truncate">
+              <span className="md:hidden">{metadata.schoolName}</span>
+              <span className="hidden md:inline">{metadata.schoolName} — {activeClassEntry?.className || metadata.classLevel}</span>
             </p>
           </div>
         </div>
 
         {/* Global Controls */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-2 max-w-full shrink-0">
-          {!isSubjectTeacherMode && isMockFeatureEnabled && schoolMockDocUid && isBasic9ClassName(activeClassEntry?.className || metadata?.classLevel || userProfile?.assignedClass) && (
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Desktop-only BECE Mocks button (on mobile this lives inside ⋮ menu) */}
+          {showBeceMocksShortcut && (
             <button
               type="button"
               onClick={() => setViewingMockPortal(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all shrink-0"
               title="Open Basic 9 BECE Mock Portal"
             >
               <GraduationCap className="w-3.5 h-3.5 shrink-0" />
               <span>BECE Mocks</span>
             </button>
           )}
-          {/* User Profile Info */}
-          <div className="hidden sm:flex flex-col text-right mr-2">
+
+          {/* Desktop User Profile Info */}
+          <div className="hidden md:flex flex-col text-right mr-2">
             <span className="text-xs font-bold text-zinc-750 dark:text-zinc-300">
               {userProfile?.name || "Teacher"}
             </span>
@@ -2190,7 +2248,7 @@ if (userProfile?.isSeniorSuperUser) {
 
           {/* Class Switcher (Shown when teacher has access to multiple classes or is a Subject Teacher) */}
           {(accessibleClasses.length > 1 || userProfile?.role === 'subject_teacher') && (
-            <div className="relative group shrink-0 max-w-[148px] sm:max-w-none">
+            <div className="relative group shrink-0 max-w-[116px] sm:max-w-[160px] md:max-w-none">
               <select
                 value={activeClassEntry?.classUid || ''}
                 onChange={async (e) => {
@@ -2220,7 +2278,7 @@ if (userProfile?.isSeniorSuperUser) {
           {/* Term Display (Subject Teachers locked to current term; Class Teachers can switch terms) */}
           {isSubjectTeacherMode ? (
             <div
-              className="shrink-0 text-[10px] sm:text-xs font-black tracking-normal sm:tracking-wider px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl shadow-sm bg-gradient-to-br from-white to-zinc-50 dark:from-zinc-900 dark:to-zinc-950 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 select-none"
+              className="shrink-0 text-[10px] sm:text-xs font-black tracking-normal sm:tracking-wider px-2 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl shadow-sm bg-gradient-to-br from-white to-zinc-50 dark:from-zinc-900 dark:to-zinc-950 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 select-none"
               title="Current Active Term"
             >
               {activeTerm}
@@ -2278,35 +2336,80 @@ if (userProfile?.isSeniorSuperUser) {
             </div>
           )}
 
-          <PwaInstallButton compact />
+          {/* Desktop-only Secondary Actions (100% unchanged on md+) */}
+          <div className="hidden md:flex items-center gap-2 shrink-0">
+            <PwaInstallButton compact />
 
-          {/* Theme Switcher */}
-          <button
-            onClick={toggleTheme}
-            className="p-1.5 sm:p-2 shrink-0 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-          >
-            {theme === 'light' ? <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-          </button>
-
-          {/* Logout Button */}
-          <button
-            onClick={handleLogout}
-            className="p-1.5 sm:p-2 shrink-0 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-550 hover:text-rose-500 dark:text-zinc-400 dark:hover:text-rose-455 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-            title="Log Out"
-          >
-            <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
-
-          {/* Floating Assistant Trigger (Hidden in Subject Teacher mode) */}
-          {!isSubjectTeacherMode && (
+            {/* Theme Switcher */}
             <button
-              onClick={() => setIsChatOpen(!isChatOpen)}
-              className="bg-emerald-ink hover:bg-emerald-900 shrink-0 text-white rounded-lg p-1.5 sm:p-2 flex items-center gap-1.5 text-xs font-semibold shadow-sm transition-colors"
+              onClick={toggleTheme}
+              className="p-2 shrink-0 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
             >
-              <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span className="hidden md:inline">Ask AI</span>
+              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
-          )}
+
+            {/* Logout Button */}
+            <button
+              onClick={handleLogout}
+              className="p-2 shrink-0 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-550 hover:text-rose-500 dark:text-zinc-400 dark:hover:text-rose-455 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+              title="Log Out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+
+            {/* Floating Assistant Trigger (Hidden in Subject Teacher mode) */}
+            {!isSubjectTeacherMode && (
+              <button
+                onClick={() => setIsChatOpen(!isChatOpen)}
+                className="bg-emerald-ink hover:bg-emerald-900 shrink-0 text-white rounded-lg p-2 flex items-center gap-1.5 text-xs font-semibold shadow-sm transition-colors"
+              >
+                <Bot className="w-4 h-4" />
+                <span>Ask AI</span>
+              </button>
+            )}
+          </div>
+
+          {/* Mobile Compact ⋮ Overflow Menu (hidden on desktop md+) */}
+          <MobileHeaderMenu
+            title={userProfile?.name || 'Teacher'}
+            subtitle={
+              isSubjectTeacherMode
+                ? `${activeClassEntry?.className || metadata.classLevel} (${(activeClassEntry?.allocatedSubjects || []).map(s => s.key).join(', ')})`
+                : `${activeClassEntry?.className || metadata.classLevel} • ${metadata.schoolName || ''}`
+            }
+            items={[
+              {
+                id: 'bece_mocks',
+                label: 'Open Basic 9 BECE Mocks',
+                icon: GraduationCap,
+                tone: 'indigo',
+                hidden: !showBeceMocksShortcut,
+                onClick: () => setViewingMockPortal(true),
+              },
+              {
+                id: 'ask_ai',
+                label: 'Ask AI Assistant',
+                icon: Bot,
+                tone: 'emerald',
+                hidden: isSubjectTeacherMode,
+                onClick: () => setIsChatOpen((prev) => !prev),
+              },
+              {
+                id: 'theme',
+                label: theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode',
+                icon: theme === 'light' ? Moon : Sun,
+                onClick: toggleTheme,
+              },
+              {
+                id: 'logout',
+                label: 'Log Out',
+                icon: LogOut,
+                tone: 'danger',
+                onClick: handleLogout,
+              },
+            ]}
+            renderFooter={() => <PwaInstallButton compact />}
+          />
         </div>
       </header>
 
@@ -2327,8 +2430,8 @@ if (userProfile?.isSeniorSuperUser) {
         </div>
       )}
 
-      {/* 2. Secondary Tab Switcher */}
-      <nav className="bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print">
+      {/* 2. Desktop Top Tab Switcher (100% unchanged on md+; mobile uses MobileBottomNav) */}
+      <nav className="hidden md:flex bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print">
         {visibleTabs.map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -2350,7 +2453,8 @@ if (userProfile?.isSeniorSuperUser) {
       </nav>
 
       {/* 3. Main Scrollable Container */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto p-2.5 sm:p-6 transition-all duration-300">
+      <main className="flex-1 max-w-[1600px] w-full mx-auto p-2.5 sm:p-6 pb-24 md:pb-6 transition-all duration-300">
+        <Suspense fallback={<PortalLoadingFallback label="Loading view..." />}>
         {!isSubjectTeacherMode && activeTab === 'dashboard' && (
           <Dashboard
             metadata={effectiveMetadata}
@@ -2494,26 +2598,38 @@ if (userProfile?.isSeniorSuperUser) {
             onSave={handleSaveDropLists}
           />
         )}
+        </Suspense>
       </main>
 
-      <footer className="w-full text-center py-4 text-[10px] text-zinc-500 font-medium no-print">
+      <footer className="hidden md:block w-full text-center py-4 text-[10px] text-zinc-500 font-medium no-print">
         SBA portal by Madifor Technologies (0592664865)
       </footer>
-      {/* 4. Floating Chat Panel */}
-      {!isSubjectTeacherMode && (
-        <ChatPanel
-          isOpen={isChatOpen}
-          onClose={() => setIsChatOpen(false)}
-          apiKey={apiKey}
-          contextData={{
-            metadata: {
-              ...metadata,
-              schoolName: institution?.name || metadata?.schoolName || 'Unknown School'
-            },
-            students: students,
-            grades: grades
-          }}
-        />
+
+      {/* Mobile-Only Bottom Navigation Bar (hidden on desktop md+) */}
+      <MobileBottomNav
+        primaryTabs={teacherMobilePrimaryTabs}
+        moreTabs={teacherMobileMoreTabs}
+        activeTab={activeTab}
+        onSelectTab={(tabId) => setActiveTab(tabId)}
+      />
+
+      {/* 4. Floating Chat Panel (lazy-loaded only when opened) */}
+      {!isSubjectTeacherMode && isChatOpen && (
+        <Suspense fallback={null}>
+          <ChatPanel
+            isOpen={isChatOpen}
+            onClose={() => setIsChatOpen(false)}
+            apiKey={apiKey}
+            contextData={{
+              metadata: {
+                ...metadata,
+                schoolName: institution?.name || metadata?.schoolName || 'Unknown School'
+              },
+              students: students,
+              grades: grades
+            }}
+          />
+        </Suspense>
       )}
 
 
@@ -2522,6 +2638,7 @@ if (userProfile?.isSeniorSuperUser) {
 
       {/* Root-Level Print Layout (bypasses all outer margin/padding spacing) */}
       {isPrinting && (
+        <Suspense fallback={null}>
         <div className="print-all-container">
           {printAll ? (
             students.map(student => (
@@ -2552,6 +2669,7 @@ if (userProfile?.isSeniorSuperUser) {
             />
           )}
         </div>
+        </Suspense>
       )}
       <Toaster 
         position="top-center" 

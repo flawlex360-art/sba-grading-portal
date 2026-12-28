@@ -33,11 +33,18 @@ import {
   classifyBulkImportEntries,
   downloadRosterImportTemplate,
 } from '../utils/rosterImportHelpers';
+import {
+  useAndroidBackButton,
+  useDisablePullToRefresh,
+  useMobileKeyboardOpen,
+} from '../utils/mobileUxHelpers';
 
 /**
  * Interactive Mobile-First Class Roster Sheet
  */
 const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, readOnlyReason = null }) => {
+  useDisablePullToRefresh(!isReadOnly);
+  const mobileKeyboardOpen = useMobileKeyboardOpen();
   const rowSeqRef = useRef(0);
   const nextRowId = useCallback((prefix) => {
     rowSeqRef.current += 1;
@@ -138,6 +145,9 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
+
+  useAndroidBackButton(pasteModalOpen, () => setPasteModalOpen(false));
+  useAndroidBackButton(confirmClearOpen, () => setConfirmClearOpen(false));
   const [pasteText, setPasteText] = useState('');
   const [saveStatus, setSaveStatus] = useState('synced'); // 'synced' | 'pending' | 'saving' | 'error'
   const [blankErrorRowIds, setBlankErrorRowIds] = useState(() => new Set());
@@ -1541,9 +1551,11 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
         </div>
       </div>
 
-      {/* Minimalist Floating Save Bar */}
+      {/* Minimalist Floating Save Bar (lifts cleanly above MobileBottomNav when keyboard is closed) */}
       {showStickySaveBar && (
-        <div className="fixed bottom-3 left-2.5 right-2.5 sm:sticky sm:bottom-4 z-30 max-w-2xl mx-auto">
+        <div className={`fixed left-2.5 right-2.5 md:sticky md:bottom-4 z-30 max-w-2xl mx-auto transition-all ${
+          mobileKeyboardOpen ? 'bottom-2.5' : 'bottom-[70px]'
+        }`}>
           <div className="bg-zinc-900/95 dark:bg-zinc-100/95 backdrop-blur-md text-white dark:text-zinc-900 rounded-xl shadow-lg border border-zinc-800 dark:border-zinc-200 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
             <div className="min-w-0 flex items-center gap-2">
               <span
@@ -1602,7 +1614,7 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
           onClick={() => setPasteModalOpen(false)}
         >
           <div
-            className="glass-card bg-white dark:bg-[#0c0c0f] w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5"
+            className="glass-card bg-white dark:bg-[#0c0c0f] w-full sm:max-w-2xl modal-max-h-tall overflow-y-auto rounded-t-2xl sm:rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">

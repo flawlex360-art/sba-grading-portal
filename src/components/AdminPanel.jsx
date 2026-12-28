@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { db, createTeacherUser, updateTeacherPassword, deleteTeacherAccount, resetTeacherPassword } from '../utils/firebase';
 import { collection, doc, setDoc, updateDoc, getDocs, getDoc, deleteDoc, writeBatch, query, where, onSnapshot } from 'firebase/firestore';
 import { 
@@ -9,20 +9,20 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { NetworkSyncBanner, PwaInstallButton } from './NetworkSyncBanner';
-import ConsolidatedView from './ConsolidatedView';
-import ReportEditor from './ReportEditor';
-import TrendAnalysis from './TrendAnalysis';
-import ReportCard from './ReportCard';
-import Gradebook from './Gradebook';
-import KgAssessmentBook from './KgAssessmentBook';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
-import ParentsSmsTab from './ParentsSmsTab';
-import AdminBasic9MocksTab from './AdminBasic9MocksTab';
-import AdminClassWorkspace from './AdminClassWorkspace';
+import MobileBottomNav from './MobileBottomNav';
+import MobileHeaderMenu from './MobileHeaderMenu';
 import SchoolCrestImage from './SchoolCrestImage';
 import { BECE_MOCK_ROLE, isBeceMockEnabledForInstitution, isBeceMockProfile } from '../utils/beceMockEngine';
-import { exportYearlyData } from '../utils/excelExport';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 import { computeClassResults } from '../utils/calculations';
+
+const ReportEditor = lazyWithRetry(() => import('./ReportEditor'));
+const ReportCard = lazyWithRetry(() => import('./ReportCard'));
+const ParentsSmsTab = lazyWithRetry(() => import('./ParentsSmsTab'));
+const AdminBasic9MocksTab = lazyWithRetry(() => import('./AdminBasic9MocksTab'));
+const AdminClassWorkspace = lazyWithRetry(() => import('./AdminClassWorkspace'));
 import {
   SCHOOL_LEVELS,
   ALL_CLASSES_LIST,
@@ -365,27 +365,27 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
     <>
       <div className={`min-h-screen bg-zinc-50 dark:bg-[#09090b] text-zinc-900 dark:text-zinc-100 font-sans select-none flex flex-col transition-colors duration-300 ${isPrinting ? 'no-print hidden-for-print' : ''}`}>
         
-        {/* Top Navbar */}
-        <header className="border-b border-zinc-200 dark:border-zinc-800/80 bg-white/60 dark:bg-zinc-950/60 backdrop-blur px-6 py-4 flex flex-col sm:flex-row flex-wrap items-center justify-between gap-4 shadow-sm no-print">
-          <div className="flex flex-col sm:flex-row items-center gap-3 text-center sm:text-left">
+        {/* Top Navbar — Desktop unchanged; Mobile gets compact single-row header with ⋮ menu */}
+        <header className="border-b border-zinc-200 dark:border-zinc-800/80 bg-white/80 dark:bg-zinc-950/80 backdrop-blur px-3 sm:px-6 py-2.5 md:py-4 flex items-center justify-between gap-2 md:gap-4 shadow-sm no-print">
+          <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
             {institution?.schoolCrestUrl && (
               <SchoolCrestImage src={institution.schoolCrestUrl} className="w-8 h-8 object-contain bg-white rounded p-0.5 shadow-sm shrink-0" alt="Crest" />
             )}
-            <div>
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <span className="font-black tracking-tight text-sm text-zinc-900 dark:text-zinc-100 uppercase">Administrator Panel</span>
-                <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold border border-emerald-300 dark:border-emerald-700">SUPER ADMIN</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 md:gap-2">
+                <span className="font-black tracking-tight text-xs md:text-sm text-zinc-900 dark:text-zinc-100 uppercase truncate">Administrator Panel</span>
+                <span className="text-[9px] md:text-[10px] bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 px-1.5 md:px-2 py-0.5 rounded-full font-bold border border-emerald-300 dark:border-emerald-700 shrink-0">ADMIN</span>
               </div>
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-0.5">
-                {institution?.schoolName && (
-                  <p className="text-xs font-bold text-emerald-ink dark:text-emerald-400 tracking-wide">
-                    {institution.schoolName}
-                  </p>
-                )}
-              </div>
+              {institution?.schoolName && (
+                <p className="text-[11px] md:text-xs font-bold text-emerald-ink dark:text-emerald-400 tracking-wide truncate mt-0.5">
+                  {institution.schoolName}
+                </p>
+              )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2.5 w-full sm:w-auto">
+
+          {/* Desktop Controls (unchanged) */}
+          <div className="hidden md:flex flex-wrap items-center justify-end gap-2.5 shrink-0">
             <PwaInstallButton compact />
             <button
               onClick={toggleTheme}
@@ -402,6 +402,28 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               Log Out
             </button>
           </div>
+
+          {/* Mobile Compact ⋮ Overflow Menu */}
+          <MobileHeaderMenu
+            title={institution?.schoolName || 'Administrator'}
+            subtitle={adminUser?.email || 'Headteacher Portal'}
+            items={[
+              {
+                id: 'theme',
+                label: theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode',
+                icon: theme === 'light' ? Moon : Sun,
+                onClick: toggleTheme,
+              },
+              {
+                id: 'logout',
+                label: 'Log Out',
+                icon: LogOut,
+                tone: 'danger',
+                onClick: onLogout,
+              },
+            ]}
+            renderFooter={() => <PwaInstallButton compact />}
+          />
         </header>
 
         <NetworkSyncBanner />
@@ -411,14 +433,19 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           const canUseBeceMocks = isBeceMockEnabledForInstitution(institution);
           const effectiveAdminTab = !canUseBeceMocks && adminTab === 'bece_mocks' ? 'accounts' : adminTab;
           const navTabs = [
-            { id: 'accounts', name: 'Class Management', icon: Users },
-            { id: 'subjects', name: 'Subject Management', icon: BookOpen },
-            { id: 'overview', name: 'Classes Overview', icon: LayoutDashboard },
-            { id: 'reports', name: 'Report Cards', icon: FileSpreadsheet },
-            ...(canUseBeceMocks ? [{ id: 'bece_mocks', name: 'Basic 9 Mocks', icon: GraduationCap }] : []),
-            { id: 'archives', name: 'Data Archives', icon: Archive },
-            { id: 'parents', name: 'Parents & SMS', icon: MessageSquare },
+            { id: 'accounts', name: 'Class Management', shortLabel: 'Classes', icon: Users },
+            { id: 'subjects', name: 'Subject Management', shortLabel: 'Subjects', icon: BookOpen },
+            { id: 'overview', name: 'Classes Overview', shortLabel: 'Overview', icon: LayoutDashboard },
+            { id: 'reports', name: 'Report Cards', shortLabel: 'Reports', icon: FileSpreadsheet },
+            ...(canUseBeceMocks ? [{ id: 'bece_mocks', name: 'Basic 9 Mocks', shortLabel: 'Mocks', icon: GraduationCap }] : []),
+            { id: 'archives', name: 'Data Archives', shortLabel: 'Archives', icon: Archive },
+            { id: 'parents', name: 'Parents & SMS', shortLabel: 'Parents', icon: MessageSquare },
           ];
+          const mobilePrimaryIds = ['accounts', 'overview', 'reports', 'parents'];
+          const mobilePrimaryTabs = mobilePrimaryIds
+            .map((id) => navTabs.find((t) => t.id === id))
+            .filter(Boolean);
+          const mobileMoreTabs = navTabs.filter((t) => !mobilePrimaryIds.includes(t.id));
           const sbaTeachers = teachers.filter((t) => !isBeceMockProfile(t));
           const sbaFormMasters = sbaTeachers.filter(
             (t) => t.role !== 'subject_teacher' && t.assignedClass !== 'Subject Teacher'
@@ -426,7 +453,8 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
           const mockAccount = teachers.find((t) => isBeceMockProfile(t)) || null;
           return (
             <>
-        <nav className="bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print shadow-sm z-10">
+        {/* Desktop Top Navigation Strip (100% unchanged on md+) */}
+        <nav className="hidden md:flex bg-white dark:bg-[#0c0c0f] border-b border-zinc-200 dark:border-zinc-800 px-3 md:px-6 py-2 items-center gap-1.5 overflow-x-auto no-scrollbar select-none no-print shadow-sm z-10">
           {navTabs.map(tab => {
             const Icon = tab.icon;
             const isActive = effectiveAdminTab === tab.id;
@@ -448,7 +476,8 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
         </nav>
   
         {/* Main Container */}
-        <main className="flex-1 max-w-7xl w-full mx-auto p-6 transition-all duration-300">
+        <main className="flex-1 max-w-7xl w-full mx-auto p-3.5 sm:p-6 pb-24 md:pb-6 transition-all duration-300">
+          <Suspense fallback={<div className="p-10 text-center text-xs font-semibold text-zinc-500">Loading section...</div>}>
           {effectiveAdminTab === 'accounts' && (
             <AdminAccountsTab
               teachers={sbaTeachers}
@@ -517,7 +546,16 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               onPackageSaved={handlePackageSaved}
             />
           )}
+          </Suspense>
         </main>
+
+        {/* Mobile-Only Bottom Navigation Bar (hidden on desktop md+) */}
+        <MobileBottomNav
+          primaryTabs={mobilePrimaryTabs}
+          moreTabs={mobileMoreTabs}
+          activeTab={effectiveAdminTab}
+          onSelectTab={(tabId) => setAdminTab(tabId)}
+        />
             </>
           );
         })()}
@@ -525,6 +563,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
 
       {/* Root-Level Print Layout (bypasses all outer margin/padding spacing) */}
       {isPrinting && printData && (
+        <Suspense fallback={null}>
         <div className="print-all-container">
           {printAll ? (
             printData.students.map(student => (
@@ -555,6 +594,7 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
             />
           )}
         </div>
+        </Suspense>
       )}
     </>
   );
@@ -748,6 +788,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
 
   // Editing state variables
   const [selectedTeacher, setSelectedTeacher] = useState(null);
+  useAndroidBackButton(Boolean(selectedTeacher), () => setSelectedTeacher(null));
   const [showSupaKey, setShowSupaKey] = useState(false);
   const [editName, setEditName] = useState('');
   const [editClass, setEditClass] = useState('BS. 7');
@@ -1568,7 +1609,7 @@ function AdminAccountsTab({ teachers, fetchTeachersList, fetching, institution, 
       {/* Edit Teacher Modal Backdrop Overlay */}
       {selectedTeacher && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 max-w-md w-full max-h-[95vh] rounded-2xl p-6 shadow-2xl relative overflow-y-auto custom-scrollbar animate-scale-in">
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 max-w-md w-full modal-max-h-tall rounded-2xl p-6 shadow-2xl relative overflow-y-auto custom-scrollbar animate-scale-in">
             <button
               onClick={() => setSelectedTeacher(null)}
               className="absolute top-4 right-4 p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-450 hover:text-zinc-800 dark:hover:text-white transition-colors"
@@ -3960,7 +4001,7 @@ function AdminArchivesTab({ institution }) {
      }
   }, [teachersForSelection, selectedTeacherId]);
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
     if (!selectedArchive) return;
     const termData = {
       [selectedArchive.term]: {
@@ -3975,6 +4016,7 @@ function AdminArchivesTab({ institution }) {
       resolveSchoolLevel(archiveClassName),
       archiveClassName
     );
+    const { exportYearlyData } = await import('../utils/excelExport');
     exportYearlyData(
       termData,
       {

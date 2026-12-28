@@ -21,6 +21,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Share2,
   ShieldAlert,
   Sun,
   Target,
@@ -93,6 +94,8 @@ import {
   readNavState,
   resolveValidTab,
 } from '../utils/sessionPersistence';
+import { canSharePdfFiles, shareOrDownloadPdf } from '../utils/mobilePdfShare';
+import { useAndroidBackButton, useDisablePullToRefresh } from '../utils/mobileUxHelpers';
 
 const MOCK_TABS = [
   { id: 'home', name: 'Mock Home', icon: LayoutDashboard },
@@ -203,6 +206,23 @@ export default function Basic9MockPortal({
   // Headmaster-only Delete Mock modal state
   const [deleteMockTarget, setDeleteMockTarget] = useState(null);
   const [deletingMock, setDeletingMock] = useState(false);
+
+  const supportsNativeShare = useMemo(() => canSharePdfFiles(), []);
+
+  useDisablePullToRefresh(activeTab === 'scores');
+  useAndroidBackButton(Boolean(onBackToSba && !embedded), onBackToSba);
+  useAndroidBackButton(pdfModalOpen, () => {
+    if (!isGeneratingPdf && !isPrintingReports) setPdfModalOpen(false);
+  });
+  useAndroidBackButton(importModalOpen, () => {
+    if (!syncingBs9) setImportModalOpen(false);
+  });
+  useAndroidBackButton(archiveModalOpen, () => {
+    if (!archiving) setArchiveModalOpen(false);
+  });
+  useAndroidBackButton(Boolean(deleteMockTarget), () => {
+    if (!deletingMock) setDeleteMockTarget(null);
+  });
 
   const saveTimerRef = useRef(null);
   const latestDataRef = useRef(null);
@@ -947,8 +967,15 @@ export default function Basic9MockPortal({
     setPdfModalOpen(true);
   };
 
-  const handleConfirmReportPdfDownload = async () => {
-    await withPdfGuard(async () => {
+  const handleConfirmReportPdfDownload = async ({ share = false } = {}) => {
+    if (pdfLockRef.current) return;
+    if (!share && Date.now() < pdfCooldownRef.current) {
+      toast('PDF already downloaded. Wait a moment before downloading again.');
+      return;
+    }
+    pdfLockRef.current = true;
+    setIsGeneratingPdf(true);
+    try {
       const res = await generateMockReportCardsPdf({
         candidates: portalData?.candidates || [],
         mock: activeMock,
@@ -957,11 +984,29 @@ export default function Basic9MockPortal({
         subjects: activeSubjects,
         analysis,
         singleCandidateSn: pdfScope === 'single' ? selectedReportSn : null,
-        download: true,
+        download: !share,
       });
+      pdfCooldownRef.current = Date.now() + 3000;
       setPdfModalOpen(false);
-      return res;
-    });
+      if (share) {
+        const shareRes = await shareOrDownloadPdf({
+          pdf: res.pdf,
+          filename: res.filename,
+          title: `Basic 9 ${activeMock.title} Report Cards`,
+          text: `${institution?.schoolName || portalData?.metadata?.schoolName || ''} — Basic 9 ${activeMock.title} Report Cards`,
+        });
+        if (shareRes.outcome === 'shared') toast.success(`Shared ${res.filename}`);
+        else if (shareRes.outcome === 'downloaded') toast.success(`Downloaded ${res.filename}`);
+      } else {
+        toast.success(`Downloaded ${res?.filename || 'PDF'}!`);
+      }
+    } catch (err) {
+      console.error('Mock PDF generation failed:', err);
+      toast.error(err?.message || 'Could not generate PDF.');
+    } finally {
+      pdfLockRef.current = false;
+      setIsGeneratingPdf(false);
+    }
   };
 
   const handleConfirmReportPrint = async () => {
@@ -986,20 +1031,45 @@ export default function Basic9MockPortal({
     }
   };
 
-  const handleDownloadBroadsheetPdf = () =>
-    withPdfGuard(
-      () =>
-        generateMockBroadsheetPdf({
-          candidates: portalData?.candidates || [],
-          mock: activeMock,
-          metadata: portalData?.metadata || {},
-          institution,
-          subjects: activeSubjects,
-          analysis,
-          download: true,
-        }),
-      `Downloaded ${activeMock.title} Master Aggregate Broadsheet PDF!`
-    );
+  const handleDownloadBroadsheetPdf = async ({ share = false } = {}) => {
+    if (pdfLockRef.current) return;
+    if (!share && Date.now() < pdfCooldownRef.current) {
+      toast('PDF already downloaded. Wait a moment before downloading again.');
+      return;
+    }
+    pdfLockRef.current = true;
+    setIsGeneratingPdf(true);
+    try {
+      const res = await generateMockBroadsheetPdf({
+        candidates: portalData?.candidates || [],
+        mock: activeMock,
+        metadata: portalData?.metadata || {},
+        institution,
+        subjects: activeSubjects,
+        analysis,
+        download: !share,
+      });
+      pdfCooldownRef.current = Date.now() + 3000;
+      if (share) {
+        const shareRes = await shareOrDownloadPdf({
+          pdf: res.pdf,
+          filename: res.filename,
+          title: `Basic 9 ${activeMock.title} Master Aggregate Sheet`,
+          text: `${institution?.schoolName || portalData?.metadata?.schoolName || ''} — Basic 9 ${activeMock.title} Master Sheet`,
+        });
+        if (shareRes.outcome === 'shared') toast.success(`Shared ${res.filename}`);
+        else if (shareRes.outcome === 'downloaded') toast.success(`Downloaded ${activeMock.title} Master Aggregate Broadsheet PDF!`);
+      } else {
+        toast.success(`Downloaded ${activeMock.title} Master Aggregate Broadsheet PDF!`);
+      }
+    } catch (err) {
+      console.error('Mock Broadsheet PDF failed:', err);
+      toast.error(err?.message || 'Could not generate Broadsheet PDF.');
+    } finally {
+      pdfLockRef.current = false;
+      setIsGeneratingPdf(false);
+    }
+  };
 
   const handlePrintBroadsheet = async () => {
     if (isPrintingBroadsheet || analysis.rankedCandidates.length === 0) return;
@@ -1911,9 +1981,9 @@ export default function Basic9MockPortal({
                 <table className="gradebook-table w-full text-xs border-collapse">
                   <thead className="bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 uppercase font-bold">
                     <tr>
-                      <th className="px-2.5 py-2.5 w-10 text-center">S/N</th>
-                      <th className="px-2.5 py-2.5 w-28 text-center">Index No.</th>
-                      <th className="px-3 py-2.5 text-left">Candidate Name</th>
+                      <th className="hidden sm:table-cell px-2.5 py-2.5 w-10 text-center">S/N</th>
+                      <th className="hidden md:table-cell px-2.5 py-2.5 w-28 text-center">Index No.</th>
+                      <th className="sticky left-0 z-20 bg-zinc-100 dark:bg-zinc-900 sticky-name-col px-2.5 sm:px-3 py-2.5 text-left min-w-[132px] max-w-[156px] sm:min-w-[190px] sm:max-w-none">Candidate Name</th>
                       {isSplitMode ? (
                         <>
                           <th className="px-2 py-2.5 w-24 text-center">Paper 1 (40)</th>
@@ -1961,14 +2031,21 @@ export default function Basic9MockPortal({
                             data-row-active={isActive ? 'true' : 'false'}
                             onClick={() => setActiveRowSn(cand.sn)}
                           >
-                            <td className="px-2 py-1.5 text-center font-mono text-zinc-500">{cand.sn}</td>
-                            <td className="px-2 py-1.5 text-center font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <td className="hidden sm:table-cell px-2 py-1.5 text-center font-mono text-zinc-500">{cand.sn}</td>
+                            <td className="hidden md:table-cell px-2 py-1.5 text-center font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
                               {cand.indexNumber || '—'}
                             </td>
-                            <td className="px-3 py-1.5 font-bold text-zinc-900 dark:text-zinc-100">
-                              {cand.name}
+                            <td className={`sticky left-0 z-10 sticky-name-col px-2.5 sm:px-3 py-1.5 font-bold min-w-[132px] max-w-[156px] sm:min-w-[190px] sm:max-w-[240px] ${
+                              isActive
+                                ? 'bg-blue-100 dark:bg-[#172554] text-blue-950 dark:text-blue-100'
+                                : 'bg-white dark:bg-[#0c0c0f] text-zinc-900 dark:text-zinc-100'
+                            }`}>
+                              <div className="flex items-baseline gap-1 min-w-0">
+                                <span className="sm:hidden text-[10px] font-mono text-zinc-400 shrink-0">{cand.sn}.</span>
+                                <span className="truncate sm:whitespace-normal">{cand.name}</span>
+                              </div>
                               {cand.isAbsent && (
-                                <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">
+                                <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">
                                   ABSENT (ALL)
                                 </span>
                               )}
@@ -2136,6 +2213,17 @@ export default function Basic9MockPortal({
                   {isGeneratingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                   Save Master Sheet PDF
                 </button>
+                {supportsNativeShare && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingPdf || analysis.rankedCandidates.length === 0}
+                    onClick={() => handleDownloadBroadsheetPdf({ share: true })}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 shadow-sm"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    Share
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2940,7 +3028,7 @@ export default function Basic9MockPortal({
           onClick={() => !isGeneratingPdf && !isPrintingReports && setPdfModalOpen(false)}
         >
           <div
-            className="bg-white dark:bg-[#0c0c0f] w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4"
+            className="bg-white dark:bg-[#0c0c0f] w-full max-w-md modal-max-h overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">
@@ -3032,10 +3120,21 @@ export default function Basic9MockPortal({
                 {isPrintingReports ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                 {isPrintingReports ? 'Opening Print...' : 'Print Directly'}
               </button>
+              {supportsNativeShare && (
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf || isPrintingReports}
+                  onClick={() => handleConfirmReportPdfDownload({ share: true })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share PDF
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isGeneratingPdf || isPrintingReports}
-                onClick={handleConfirmReportPdfDownload}
+                onClick={() => handleConfirmReportPdfDownload({ share: false })}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold disabled:opacity-50 ${
                   reportOutputMode === 'pdf'
                     ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
@@ -3149,7 +3248,7 @@ export default function Basic9MockPortal({
             onClick={() => setImportModalOpen(false)}
           >
             <div
-              className="bg-white dark:bg-[#0c0c0f] w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+              className="bg-white dark:bg-[#0c0c0f] w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4 modal-max-h overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-2">
@@ -3310,7 +3409,7 @@ export default function Basic9MockPortal({
           onClick={() => !archiving && setArchiveModalOpen(false)}
         >
           <div
-            className="bg-white dark:bg-[#0c0c0f] w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4"
+            className="bg-white dark:bg-[#0c0c0f] w-full max-w-md modal-max-h overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-base font-bold text-zinc-900 dark:text-white">

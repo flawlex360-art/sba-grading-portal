@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Loader2,
   Printer,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -33,6 +34,7 @@ import {
   isParentReportExpired,
 } from '../utils/parentReportHelpers';
 import { generateParentSnapshotPdf } from '../utils/parentReportPdfAdapter';
+import { canSharePdfFiles, shareOrDownloadPdf } from '../utils/mobilePdfShare';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import SchoolCrestImage from './SchoolCrestImage';
 import {
@@ -213,13 +215,29 @@ export default function PublicParentReportView({ token }) {
     return set;
   }, [insights.enrichedSubjects]);
 
-  const handleDownloadPdf = async () => {
+  const supportsNativeShare = useMemo(() => canSharePdfFiles(), []);
+
+  const handleDownloadPdf = async ({ share = false } = {}) => {
     if (!report || isDownloadingPdf) return;
     setIsDownloadingPdf(true);
     setPdfFeedback('');
     try {
-      await generateParentSnapshotPdf(report, { download: true });
-      setPdfFeedback('Official PDF report downloaded to your device.');
+      const result = await generateParentSnapshotPdf(report, { download: !share });
+      if (share && result?.pdf) {
+        const shareRes = await shareOrDownloadPdf({
+          pdf: result.pdf,
+          filename: result.filename || 'Report_Card.pdf',
+          title: `${report.studentName || 'Learner'} Report Card`,
+          text: `${report.schoolName || ''} — ${report.studentName || ''} (${report.className || ''})`,
+        });
+        if (shareRes.outcome === 'shared') {
+          setPdfFeedback('Official PDF report shared.');
+        } else if (shareRes.outcome === 'downloaded') {
+          setPdfFeedback('Official PDF report downloaded to your device.');
+        }
+      } else {
+        setPdfFeedback('Official PDF report downloaded to your device.');
+      }
       setTimeout(() => setPdfFeedback(''), 5000);
     } catch (err) {
       console.error('Parent PDF download error:', err);
@@ -318,10 +336,22 @@ export default function PublicParentReportView({ token }) {
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span className="text-xs font-bold text-slate-800 truncate">Official Parent Report</span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {supportsNativeShare && (
+              <button
+                type="button"
+                onClick={() => handleDownloadPdf({ share: true })}
+                disabled={isDownloadingPdf}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] disabled:opacity-60 text-white text-xs font-bold transition shadow-xs"
+                title="Share report PDF on WhatsApp or Drive"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Share</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleDownloadPdf}
+              onClick={() => handleDownloadPdf({ share: false })}
               disabled={isDownloadingPdf}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] disabled:opacity-60 text-white text-xs font-bold transition shadow-xs"
             >

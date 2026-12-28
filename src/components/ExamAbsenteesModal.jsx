@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Search, UserX, X, Check } from 'lucide-react';
+import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 
 /**
  * Clean, zero-clutter modal for marking exam absentees without adding per-row checkboxes
@@ -22,6 +23,8 @@ export default function ExamAbsenteesModal({
   const [search, setSearch] = useState('');
   const [selectedSns, setSelectedSns] = useState(() => new Set(currentSubjectAbsentSns));
   const [isApplying, setIsApplying] = useState(false);
+
+  useAndroidBackButton(Boolean(isOpen), onClose);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -80,7 +83,7 @@ export default function ExamAbsenteesModal({
       onClick={onClose}
     >
       <div
-        className="glass-card bg-white dark:bg-[#0c0c0f] w-full sm:max-w-md max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden"
+        className="glass-card bg-white dark:bg-[#0c0c0f] w-full sm:max-w-md modal-max-h flex flex-col rounded-t-2xl sm:rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

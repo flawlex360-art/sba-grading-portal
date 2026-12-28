@@ -31,7 +31,6 @@ import ReportEditor from './ReportEditor';
 import TrendAnalysis from './TrendAnalysis';
 import ParentsSmsTab from './ParentsSmsTab';
 import { computeClassResults } from '../utils/calculations';
-import { exportYearlyData } from '../utils/excelExport';
 import { SCHOOL_LEVELS } from '../constants/curriculum';
 import {
   DEFAULT_CONDUCT,
@@ -68,6 +67,7 @@ import {
   saveStudentReportTransaction,
 } from '../utils/schoolDataHandlers';
 import { patchNavState } from '../utils/sessionPersistence';
+import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 
 const WORKSPACE_TABS = [
   { id: 'dashboard', name: 'Home', icon: LayoutDashboard },
@@ -134,6 +134,9 @@ export default function AdminClassWorkspace({
       adminWorkspaceTerm: selectedTerm,
     });
   }, [adminUser?.uid, selectedClass?.uid, activeTab, selectedTerm]);
+
+  // Hardware/gesture Android Back button returns cleanly to the Term Readiness Tracker
+  useAndroidBackButton(Boolean(selectedClass?.uid && typeof onBack === 'function'), onBack);
 
   // Always start at the top of the page when entering the class workspace, switching classes, or changing class tabs
   // (keyed strictly on selectedClass?.uid and activeTab so live saves/snapshots never disrupt scroll position)
@@ -674,7 +677,10 @@ export default function AdminClassWorkspace({
             metadata={mergedMetadata}
             institution={institution}
             onSave={handleSaveMetadata}
-            onExportYearlyData={() => exportYearlyData(termData, mergedMetadata, teacherSubjects)}
+            onExportYearlyData={async () => {
+              const { exportYearlyData } = await import('../utils/excelExport');
+              exportYearlyData(termData, mergedMetadata, teacherSubjects);
+            }}
             students={currentStudents}
             computedResults={computedResults}
             teacherSubjects={teacherSubjects}
