@@ -470,54 +470,54 @@ export default function ConsolidatedView({
 
   return (
     <div className="space-y-6">
-      {/* 1. KPIs Row */}
+      {/* 1. KPIs Row (2-per-row on mobile, 4-per-row on desktop) */}
       {analytics && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 no-print">
-          <div className="glass-card p-4 flex flex-col justify-center">
-            <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400 mb-2">
-              <TrendingUp className="w-4 h-4 text-emerald-500" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4 no-print">
+          <div className="glass-card p-3 sm:p-4 flex flex-col justify-center min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-zinc-500 dark:text-zinc-400 mb-1.5 sm:mb-2">
+              <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 shrink-0" />
+              <span className="text-[10px] font-bold uppercase tracking-wider truncate">
                 {isKgMode ? 'Mastery Index' : 'Class Average'}
               </span>
             </div>
-            <div className="text-2xl font-black text-zinc-800 dark:text-zinc-100">{analytics.classAverage}%</div>
+            <div className="text-xl sm:text-2xl font-black text-zinc-800 dark:text-zinc-100">{analytics.classAverage}%</div>
           </div>
-          <div className="glass-card p-4 flex flex-col justify-center">
-            <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400 mb-2">
-              <CheckCircle className="w-4 h-4 text-blue-500" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+          <div className="glass-card p-3 sm:p-4 flex flex-col justify-center min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-zinc-500 dark:text-zinc-400 mb-1.5 sm:mb-2">
+              <CheckCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-500 shrink-0" />
+              <span className="text-[10px] font-bold uppercase tracking-wider truncate">
                 {isKgMode ? 'On-Track Mastery' : bs.isJhsMode ? 'Pass Rate (Agg 6–30)' : 'Pass Rate'}
               </span>
             </div>
-            <div className="text-2xl font-black text-zinc-800 dark:text-zinc-100">
+            <div className="text-xl sm:text-2xl font-black text-zinc-800 dark:text-zinc-100">
               {bs.isJhsMode ? `${bs.overview.passRate}%` : `${analytics.passRate}%`}
             </div>
           </div>
-          <div className="glass-card p-4 flex flex-col justify-center border-l-4 border-emerald-500">
-            <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400 mb-2">
-              <Award className="w-4 h-4 text-emerald-500" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+          <div className="glass-card p-3 sm:p-4 flex flex-col justify-center border-l-4 border-emerald-500 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-zinc-500 dark:text-zinc-400 mb-1.5 sm:mb-2">
+              <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 shrink-0" />
+              <span className="text-[10px] font-bold uppercase tracking-wider truncate">
                 {isKgMode ? 'Strongest Area' : 'Top Subject'}
               </span>
             </div>
-            <div className="text-xl font-bold text-zinc-800 dark:text-zinc-100 truncate" title={analytics.bestSubject.name}>
+            <div className="text-base sm:text-xl font-bold text-zinc-800 dark:text-zinc-100 truncate" title={analytics.bestSubject.name}>
               {analytics.bestSubject.name}
             </div>
-            <div className="text-xs text-zinc-400 font-semibold">
+            <div className="text-[11px] sm:text-xs text-zinc-400 font-semibold">
               {analytics.bestSubject.avg.toFixed(1)}% {isKgMode ? 'mastery' : 'avg'}
             </div>
           </div>
-          <div className="glass-card p-4 flex flex-col justify-center border-l-4 border-rose-500">
-            <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400 mb-2">
-              <AlertTriangle className="w-4 h-4 text-rose-500" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+          <div className="glass-card p-3 sm:p-4 flex flex-col justify-center border-l-4 border-rose-500 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-zinc-500 dark:text-zinc-400 mb-1.5 sm:mb-2">
+              <AlertTriangle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-500 shrink-0" />
+              <span className="text-[10px] font-bold uppercase tracking-wider truncate">
                 {isKgMode ? 'Focus Area' : 'Lowest Subject'}
               </span>
             </div>
-            <div className="text-xl font-bold text-zinc-800 dark:text-zinc-100 truncate" title={analytics.worstSubject.name}>
+            <div className="text-base sm:text-xl font-bold text-zinc-800 dark:text-zinc-100 truncate" title={analytics.worstSubject.name}>
               {analytics.worstSubject.name}
             </div>
-            <div className="text-xs text-zinc-400 font-semibold">
+            <div className="text-[11px] sm:text-xs text-zinc-400 font-semibold">
               {analytics.worstSubject.avg.toFixed(1)}% {isKgMode ? 'mastery' : 'avg'}
             </div>
           </div>

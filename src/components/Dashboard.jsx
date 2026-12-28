@@ -109,50 +109,50 @@ export default function Dashboard({ metadata, institution, onSave, onStartNewYea
 
   return (
     <div className="space-y-6">
-      {/* Sleek KPI Row */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="glass-card p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-blue-500/10 text-blue-500">
-            <School className="w-6 h-6" />
+      {/* Sleek KPI Row (2-per-row on mobile, 4-per-row on desktop) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="glass-card p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 min-w-0">
+          <div className="w-8 h-8 sm:w-auto sm:h-auto p-1.5 sm:p-3 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
+            <School className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">District & School</div>
-            <div className="text-sm font-semibold tracking-tight truncate max-w-[200px]" title={metadata.schoolName}>
+          <div className="min-w-0">
+            <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 font-medium truncate">District &amp; School</div>
+            <div className="text-xs sm:text-sm font-semibold tracking-tight line-clamp-2 sm:truncate sm:max-w-[200px] leading-snug" title={metadata.schoolName}>
               {metadata.schoolName}
             </div>
-            <div className="text-xs text-zinc-400">{metadata.district}</div>
+            <div className="text-[11px] sm:text-xs text-zinc-400 truncate">{metadata.district}</div>
           </div>
         </div>
 
-        <div className="glass-card p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-indigo-500/10 text-indigo-500">
-            <Users className="w-6 h-6" />
+        <div className="glass-card p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 min-w-0">
+          <div className="w-8 h-8 sm:w-auto sm:h-auto p-1.5 sm:p-3 rounded-lg bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">Number on Roll</div>
-            <div className="text-2xl font-bold tracking-tight">{rollNumberDisplay}</div>
-            <div className="text-xs text-zinc-400">Class: {metadata.classLevel} (Roster: {totalStudents})</div>
+          <div className="min-w-0">
+            <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 font-medium truncate">Number on Roll</div>
+            <div className="text-xl sm:text-2xl font-bold tracking-tight leading-tight">{rollNumberDisplay}</div>
+            <div className="text-[11px] sm:text-xs text-zinc-400 truncate">Class: {metadata.classLevel} (Roster: {totalStudents})</div>
           </div>
         </div>
 
-        <div className="glass-card p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-emerald-500/10 text-emerald-500">
-            <Award className="w-6 h-6" />
+        <div className="glass-card p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 min-w-0">
+          <div className="w-8 h-8 sm:w-auto sm:h-auto p-1.5 sm:p-3 rounded-lg bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
+            <Award className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
+          <div className="min-w-0">
+            <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 font-medium truncate">
               {isKgMode ? 'Mean Mastery Index' : 'Class Average Total'}
             </div>
-            <div className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">
+            <div className="text-lg sm:text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 leading-tight">
               {isKgMode ? (
                 <>{classAverage}%</>
               ) : (
                 <>
-                  {classAverage} <span className="text-xs font-normal text-zinc-400">/ {maxScore}</span>
+                  {classAverage} <span className="text-[11px] sm:text-xs font-normal text-zinc-400">/ {maxScore}</span>
                 </>
               )}
             </div>
-            <div className="text-xs text-zinc-400">
+            <div className="text-[11px] sm:text-xs text-zinc-400 truncate">
               {isKgMode
                 ? `${subjectCount} Core Learning Areas`
                 : `Avg. per subject: ${totalStudents > 0 ? (classAverage / subjectCount).toFixed(1) : 0}%`}
@@ -160,18 +160,18 @@ export default function Dashboard({ metadata, institution, onSave, onStartNewYea
           </div>
         </div>
 
-        <div className="glass-card p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-amber-500/10 text-amber-500">
-            <Percent className="w-6 h-6" />
+        <div className="glass-card p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 min-w-0">
+          <div className="w-8 h-8 sm:w-auto sm:h-auto p-1.5 sm:p-3 rounded-lg bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+            <Percent className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
+          <div className="min-w-0">
+            <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 font-medium truncate">
               {isKgMode ? 'On-Track Learners' : 'Pass Rate'}
             </div>
-            <div className="text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400">
+            <div className="text-xl sm:text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400 leading-tight">
               {passRate}%
             </div>
-            <div className="text-xs text-zinc-400">
+            <div className="text-[11px] sm:text-xs text-zinc-400 truncate">
               {isKgMode ? 'Developing / Independent overall' : 'Scoring D (40%) or above'}
             </div>
           </div>
