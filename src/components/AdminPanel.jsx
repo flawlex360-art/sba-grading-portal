@@ -18,6 +18,7 @@ import KgAssessmentBook from './KgAssessmentBook';
 import SchoolSmsConfigPanel from './SchoolSmsConfigPanel';
 import ParentsSmsTab from './ParentsSmsTab';
 import AdminBasic9MocksTab from './AdminBasic9MocksTab';
+import AdminClassWorkspace from './AdminClassWorkspace';
 import SchoolCrestImage from './SchoolCrestImage';
 import { BECE_MOCK_ROLE, isBeceMockEnabledForInstitution, isBeceMockProfile } from '../utils/beceMockEngine';
 import { exportYearlyData } from '../utils/excelExport';
@@ -461,7 +462,13 @@ export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, in
               teachers={sbaFormMasters}
               allTeachers={sbaTeachers}
               institution={institution}
+              adminUser={adminUser}
               onToggleTermLock={handleToggleTermLock}
+              onPackageSaved={handlePackageSaved}
+              onSmsPackageUpdated={handleSmsPackageUpdated}
+              setPrintAll={setPrintAll}
+              setPrintSingleStudent={setPrintSingleStudent}
+              setPrintData={setPrintData}
             />
           )}
           {effectiveAdminTab === 'reports' && (
@@ -2980,12 +2987,24 @@ function AdminSubjectManagementTab({ teachers, fetchTeachersList, fetching, inst
   );
 }
 
-function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTermLock }) {
+function AdminOverviewTab({
+  teachers,
+  allTeachers = [],
+  institution,
+  adminUser,
+  onToggleTermLock,
+  onPackageSaved,
+  onSmsPackageUpdated,
+  setPrintAll,
+  setPrintSingleStudent,
+  setPrintData,
+}) {
   const [classData, setClassData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedClass, setSelectedClass] = useState(null);
-  const [viewMode, setViewMode] = useState('positions'); // 'trends' or 'positions'
+  const [workspaceInitialTab, setWorkspaceInitialTab] = useState('positions');
+  const [workspaceInitialSubjectKey, setWorkspaceInitialSubjectKey] = useState('');
   const [selectedTerm, setSelectedTerm] = useState(institution?.activeTerm || 'Term 1');
   const [readinessTerm, setReadinessTerm] = useState(institution?.activeTerm || 'Term 1');
 
@@ -3064,113 +3083,22 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
     return () => unsub();
   }, [selectedClass?.uid, institution?.activeTerm]);
 
-  if (loading) return <div className="p-8 text-center text-zinc-500">Loading class overviews...</div>;
-
-  if (selectedClass) {
-    // Get term-specific data
-    const termData = selectedClass.schoolData?.terms?.[selectedTerm] || { students: [], grades: {} };
-    const termStudents = termData.students || [];
-    const termGrades = termData.grades || {};
-    const { level: overviewLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedClass, selectedClass?.schoolData?.metadata, institution);
-    const overviewMeta = {
-      ...(selectedClass.schoolData?.metadata || {}),
-      schoolName: institution?.schoolName || selectedClass.schoolData?.metadata?.schoolName || '',
-      district: institution?.district || selectedClass.schoolData?.metadata?.district || '',
-      headTeacherName: institution?.headTeacherName || selectedClass.schoolData?.metadata?.headTeacherName || '',
-      teacherName: selectedClass.schoolData?.metadata?.teacherName || selectedClass.name || '',
-      classLevel: selectedClass.schoolData?.metadata?.classLevel || selectedClass.assignedClass,
-      level: overviewLevel,
+  const handlePatchClassDataLocal = (classUid, updater) => {
+    if (!classUid || typeof updater !== 'function') return;
+    const applyPatch = (entry) => {
+      const nextSchoolData = updater(entry.schoolData);
+      const actTerm = institution?.activeTerm || nextSchoolData?.activeTerm || 'Term 1';
+      const actTermData = nextSchoolData?.terms?.[actTerm] || { students: [], grades: {} };
+      return {
+        ...entry,
+        schoolData: nextSchoolData,
+        students: actTermData.students || [],
+        grades: actTermData.grades || {},
+      };
     };
-
-    const computedResults = termStudents.length > 0
-      ? computeClassResults(termStudents, termGrades, subjectsList, subjectMap, {
-          level: overviewLevel,
-          classLevel: overviewMeta.classLevel,
-        })
-      : [];
-
-    // Get available terms
-    const availableTerms = Object.keys(selectedClass.schoolData?.terms || {}).sort();
-
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <div className="flex items-center gap-4">
-          <button 
-            onClick={() => setSelectedClass(null)}
-            className="px-3 py-1.5 text-xs font-semibold text-zinc-600 bg-zinc-200 dark:bg-zinc-800 rounded-lg hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors"
-          >
-            ← Back to Classes
-          </button>
-          <h2 className="text-lg font-bold text-zinc-900 dark:text-white">
-            {selectedClass.assignedClass} - {selectedClass.name}
-          </h2>
-        </div>
-
-        <div className="flex items-center gap-2 mb-4 flex-wrap">
-          <button
-            onClick={() => setViewMode('positions')}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors ${viewMode === 'positions' ? 'bg-emerald-ink text-white shadow-sm' : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800'}`}
-          >
-            {overviewLevel === SCHOOL_LEVELS.KG ? 'Class Overview' : 'Class Positions'}
-          </button>
-          <button
-            onClick={() => setViewMode('trends')}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors ${viewMode === 'trends' ? 'bg-emerald-ink text-white shadow-sm' : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800'}`}
-          >
-            Performance Trends
-          </button>
-
-          {viewMode === 'positions' && availableTerms.length > 0 && (() => {
-            const activeClassTerm = institution?.activeTerm || selectedClass.schoolData?.activeTerm || 'Term 1';
-            const termOpts = getOrderedTermOptions(availableTerms, activeClassTerm);
-            return (
-            <div className="ml-auto flex items-center gap-2">
-              <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-bold">Academic Term:</span>
-              <select
-                value={selectedTerm}
-                onChange={(e) => {
-                  if (!isTermSelectable(e.target.value, activeClassTerm)) return;
-                  setSelectedTerm(e.target.value);
-                }}
-                className="appearance-none bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-lg px-3 py-1.5 outline-none focus:ring-2 focus:ring-emerald-500/20"
-              >
-                {termOpts.map((opt) => (
-                  <option key={opt.key} value={opt.key} disabled={opt.disabled}>
-                    {opt.label} — {selectedClass.schoolData?.metadata?.academicYear || ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-            );
-          })()}
-        </div>
-
-        {viewMode === 'trends' ? (
-          <TrendAnalysis 
-            termData={selectedClass.schoolData?.terms || {}}
-            students={selectedClass.students}
-            metadata={overviewMeta}
-            teacherSubjects={tSubjects}
-          />
-        ) : (
-          termStudents.length > 0 ? (
-            <ConsolidatedView
-              computedResults={computedResults}
-              teacherSubjects={tSubjects}
-              metadata={overviewMeta}
-              institution={institution}
-              viewingTerm={selectedTerm}
-              termData={selectedClass.schoolData?.terms || null}
-            />
-          ) : (
-            <div className="text-center p-12 text-zinc-500 text-sm">
-              No student data available for <strong>{selectedTerm}</strong>. Please select another term.
-            </div>
-          )
-        )}
-      </div>
-    );
-  }
+    setSelectedClass((prev) => (prev && prev.uid === classUid ? applyPatch(prev) : prev));
+    setClassData((prev) => prev.map((c) => (c.uid === classUid ? applyPatch(c) : c)));
+  };
 
   const readiness = computeSchoolTermReadiness({
     classesData: classData,
@@ -3178,6 +3106,38 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
     institution,
     termKey: readinessTerm,
   });
+
+  if (loading) return <div className="p-8 text-center text-zinc-500">Loading class overviews...</div>;
+
+  if (selectedClass) {
+    return (
+      <AdminClassWorkspace
+        selectedClass={selectedClass}
+        allClasses={readiness.classes.map((rc) => rc.rawClass)}
+        onSelectClass={(nextCls) => {
+          setWorkspaceInitialSubjectKey('');
+          setSelectedClass(nextCls);
+        }}
+        onBack={() => {
+          setSelectedClass(null);
+          setWorkspaceInitialTab('positions');
+          setWorkspaceInitialSubjectKey('');
+        }}
+        initialTab={workspaceInitialTab}
+        initialSubjectKey={workspaceInitialSubjectKey}
+        initialTerm={selectedTerm}
+        institution={institution}
+        adminUser={adminUser}
+        onPackageSaved={onPackageSaved}
+        onSmsPackageUpdated={onSmsPackageUpdated}
+        setPrintAll={setPrintAll}
+        setPrintSingleStudent={setPrintSingleStudent}
+        setPrintData={setPrintData}
+        onClassDataLocalPatch={handlePatchClassDataLocal}
+      />
+    );
+  }
+
   const activeSchoolTerm = institution?.activeTerm || 'Term 1';
   const isReadinessTermLocked = isTermLocked(institution, readiness.termKey);
   const readinessTermOptions = getOrderedTermOptions(null, activeSchoolTerm);
@@ -3210,7 +3170,7 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
                 )}
               </div>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                {readiness.readyClasses}/{readiness.totalClasses} classes fully complete • {readiness.totalSubjectsEntered}/{readiness.totalSubjectsExpected} class-subjects entered for <strong>{readiness.termKey}</strong>. Click any class card below to inspect or print its Termly Record Pack.
+                {readiness.readyClasses}/{readiness.totalClasses} classes fully complete • {readiness.totalSubjectsEntered}/{readiness.totalSubjectsExpected} class-subjects entered for <strong>{readiness.termKey}</strong>. Click any class card for full class access (all tabs).
               </p>
             </div>
           </div>
@@ -3318,6 +3278,8 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
               key={rc.uid}
               onClick={() => {
                 setSelectedTerm(readiness.termKey);
+                setWorkspaceInitialTab('positions');
+                setWorkspaceInitialSubjectKey('');
                 setSelectedClass(c);
               }}
               className="glass-card p-5 border border-zinc-200 dark:border-zinc-800/80 rounded-xl hover:border-emerald-ink/40 cursor-pointer transition-all hover:shadow-lg dark:hover:shadow-emerald-ink/5 group flex flex-col justify-between gap-3"
@@ -3369,13 +3331,28 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
                 ) : (
                   <div className="space-y-1.5">
                     {rc.missingSubjects.length > 0 && (
-                      <div className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
-                        <span className="font-bold">Missing ({rc.missingSubjects.length}): </span>
-                        {rc.missingSubjects
-                          .slice(0, 4)
-                          .map((s) => (s.subjectTeacherName ? `${s.name} (${s.subjectTeacherName})` : s.name))
-                          .join(', ')}
-                        {rc.missingSubjects.length > 4 ? ` +${rc.missingSubjects.length - 4} more` : ''}
+                      <div className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug flex flex-wrap items-center gap-1">
+                        <span className="font-bold">Missing ({rc.missingSubjects.length}):</span>
+                        {rc.missingSubjects.slice(0, 4).map((s) => (
+                          <button
+                            key={s.key}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedTerm(readiness.termKey);
+                              setWorkspaceInitialTab('gradebook');
+                              setWorkspaceInitialSubjectKey(s.key);
+                              setSelectedClass(c);
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/70 hover:bg-rose-100 dark:hover:bg-rose-900/60 font-semibold transition-colors"
+                            title={`Jump straight to ${rc.assignedClass} Gradebook (${s.name})`}
+                          >
+                            {s.subjectTeacherName ? `${s.name} (${s.subjectTeacherName})` : s.name}
+                          </button>
+                        ))}
+                        {rc.missingSubjects.length > 4 && (
+                          <span className="font-semibold">+{rc.missingSubjects.length - 4} more</span>
+                        )}
                       </div>
                     )}
                     {rc.partialSubjects.length > 0 && (
@@ -3395,7 +3372,7 @@ function AdminOverviewTab({ teachers, allTeachers = [], institution, onToggleTer
               <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
                 <span className="font-semibold">{rc.studentCount} Learner{rc.studentCount === 1 ? '' : 's'}</span>
                 <span className="font-bold text-emerald-700 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform">
-                  Open Overview →
+                  Open Class Workspace →
                 </span>
               </div>
             </div>

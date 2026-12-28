@@ -35,12 +35,15 @@ export default function Gradebook({
   onSaveMultipleSubjects,
   isSubjectTeacherMode = false,
   teacherSubjects,
+  initialSubjectKey = '',
   isReadOnly,
   readOnlyReason = null,
 }) {
   const SUBJECT_TABS = teacherSubjects && teacherSubjects.length > 0 ? teacherSubjects : DEFAULT_JHS_TABS;
   const resolvedGradesStore = gradesStore ?? initialGrades ?? EMPTY_GRADES_STORE;
-  const [activeTab, setActiveTab] = useState(SUBJECT_TABS[0]);
+  const [activeTab, setActiveTab] = useState(
+    () => (initialSubjectKey && SUBJECT_TABS.find((t) => t.key === initialSubjectKey)) || SUBJECT_TABS[0]
+  );
   const [localGrades, setLocalGrades] = useState({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -62,6 +65,15 @@ export default function Gradebook({
 
   activeTabKeyRef.current = activeTab.key;
   latestPropsRef.current = { onSave, isReadOnly };
+
+  // Sync activeTab if parent explicitly requests jumping to a specific subject (e.g. Headteacher Readiness jump)
+  useEffect(() => {
+    if (!initialSubjectKey) return;
+    const match = SUBJECT_TABS.find((t) => t.key === initialSubjectKey);
+    if (match && match.key !== activeTab.key) {
+      setActiveTab(match);
+    }
+  }, [initialSubjectKey]);
 
   // Ensure activeTab matches any updates in teacherSubjects
   useEffect(() => {

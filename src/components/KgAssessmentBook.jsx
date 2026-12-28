@@ -47,6 +47,7 @@ export default function KgAssessmentBook({
   onSave,
   onSaveMultipleSubjects,
   teacherSubjects,
+  initialSubjectKey = '',
   metadata = {},
   isReadOnly = false,
   readOnlyReason = null,
@@ -56,7 +57,9 @@ export default function KgAssessmentBook({
     [teacherSubjects]
   );
 
-  const [activeTab, setActiveTab] = useState(areaTabs[0] || KG_LEARNING_AREAS[0]);
+  const [activeTab, setActiveTab] = useState(
+    () => (initialSubjectKey && areaTabs.find((t) => t.key === initialSubjectKey)) || areaTabs[0] || KG_LEARNING_AREAS[0]
+  );
   const [localGrades, setLocalGrades] = useState({});
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedSnMap, setExpandedSnMap] = useState({});
@@ -81,6 +84,14 @@ export default function KgAssessmentBook({
       autoSaveTimerRef.current = null;
     }
   };
+
+  useEffect(() => {
+    if (!initialSubjectKey) return;
+    const match = areaTabs.find((t) => t.key === initialSubjectKey);
+    if (match && match.key !== activeTab?.key) {
+      setActiveTab(match);
+    }
+  }, [initialSubjectKey, areaTabs]);
 
   useEffect(() => {
     if (areaTabs.length > 0 && !areaTabs.some((t) => t.key === activeTab?.key)) {
