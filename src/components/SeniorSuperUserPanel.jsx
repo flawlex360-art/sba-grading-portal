@@ -49,6 +49,7 @@ import {
   archiveHasData,
   buildEndOfYearPromotionPlan,
 } from '../utils/rolloverHelpers';
+import { patchNavState, readNavState } from '../utils/sessionPersistence';
 
 function CrestUploadInput({ value, onChange, compact = false }) {
   const [processing, setProcessing] = useState(false);
@@ -126,11 +127,16 @@ function CrestUploadInput({ value, onChange, compact = false }) {
   );
 }
 
-export default function SeniorSuperUserPanel({ onLogout, theme, toggleTheme }) {
+export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, toggleTheme }) {
   const [institutions, setInstitutions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [expandedInstId, setExpandedInstId] = useState(null);
+  const [expandedInstId, setExpandedInstId] = useState(() => readNavState(currentUser?.uid).seniorExpandedInstId || null);
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    patchNavState(currentUser.uid, { seniorExpandedInstId: expandedInstId || '' });
+  }, [currentUser?.uid, expandedInstId]);
   const [editingInstId, setEditingInstId] = useState(null);
   const [editSchoolName, setEditSchoolName] = useState('');
   const [editCrestUrl, setEditCrestUrl] = useState('');

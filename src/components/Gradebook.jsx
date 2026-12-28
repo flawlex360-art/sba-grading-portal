@@ -36,6 +36,7 @@ export default function Gradebook({
   isSubjectTeacherMode = false,
   teacherSubjects,
   initialSubjectKey = '',
+  onSubjectChange = null,
   isReadOnly,
   readOnlyReason = null,
 }) {
@@ -65,6 +66,13 @@ export default function Gradebook({
 
   activeTabKeyRef.current = activeTab.key;
   latestPropsRef.current = { onSave, isReadOnly };
+
+  // Report active subject changes upward so page refreshes restore the exact subject
+  useEffect(() => {
+    if (typeof onSubjectChange === 'function' && activeTab?.key) {
+      onSubjectChange(activeTab.key);
+    }
+  }, [activeTab?.key]);
 
   // Sync activeTab if parent explicitly requests jumping to a specific subject (e.g. Headteacher Readiness jump)
   useEffect(() => {

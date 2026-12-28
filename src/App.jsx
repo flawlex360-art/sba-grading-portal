@@ -65,6 +65,25 @@ import {
   appendSmsLogInDoc,
   recordInstitutionSmsUsageTransaction,
 } from './utils/schoolDataHandlers';
+import {
+  ACTIVITY_THROTTLE_MS,
+  INACTIVITY_CHECK_INTERVAL_MS,
+  VALID_SUBJECT_TEACHER_TABS,
+  VALID_TEACHER_TABS,
+  buildInactivityLogoutMessage,
+  clearInactivityNotice,
+  clearLastActivity,
+  clearNavState,
+  getInactivityTimeoutMs,
+  hasPendingOfflineGradeSaves,
+  isSessionInactiveExpired,
+  patchNavState,
+  readLastActivity,
+  readNavState,
+  resolveValidTab,
+  setInactivityNotice,
+  touchLastActivity,
+} from './utils/sessionPersistence';
 import { auth, db, getFirebaseConfig, isConfigValid } from './utils/firebase';
 import { doc, getDoc, getDocFromServer, setDoc, updateDoc, FieldPath, deleteField, runTransaction, query, where, collection, getDocs, onSnapshot } from 'firebase/firestore';
 import { signOut, onAuthStateChanged } from 'firebase/auth';
@@ -106,6 +125,9 @@ export default function App() {
   const rosterVersionRef = useRef(0);
   const [schoolMockDocUid, setSchoolMockDocUid] = useState(null);
   const [viewingMockPortal, setViewingMockPortal] = useState(false);
+  const [teacherSubjectKey, setTeacherSubjectKey] = useState('');
+  const navHydratedUidRef = useRef('');
+  const inactivitySigningOutRef = useRef(false);
 
   // Database States
   const [metadata, setMetadata] = useState(null);
@@ -413,10 +435,55 @@ export default function App() {
       activeParentReportLinksRef.current = [];
       setSchoolMockDocUid(null);
       setViewingMockPortal(false);
+      setTeacherSubjectKey('');
+      navHydratedUidRef.current = '';
 
       if (user) {
         setIsLoading(true);
         try {
+          let isFreshInteractiveLogin = false;
+          try {
+            if (sessionStorage.getItem('websba_fresh_login_pending') === '1') {
+              isFreshInteractiveLogin = true;
+              sessionStorage.removeItem('websba_fresh_login_pending');
+            }
+          } catch {}
+
+          if (isFreshInteractiveLogin) {
+            clearNavState(user.uid);
+            touchLastActivity(user.uid);
+            clearInactivityNotice();
+          }
+
+          const enforceColdStartInactivity = async (profileCandidate, emailCandidate) => {
+            if (isFreshInteractiveLogin) {
+              touchLastActivity(user.uid);
+              return false;
+            }
+            const timeoutMs = getInactivityTimeoutMs({
+              userProfile: profileCandidate,
+              userEmail: emailCandidate,
+            });
+            const lastAct = readLastActivity(user.uid);
+            if (lastAct && isSessionInactiveExpired({ lastActivityMs: lastAct, timeoutMs })) {
+              if (pendingGradeQueueRef.current.size > 0 || hasPendingOfflineGradeSaves()) {
+                // Keep session alive until queued offline marks finish syncing
+                return false;
+              }
+              clearLastActivity(user.uid);
+              clearNavState(user.uid);
+              setInactivityNotice(buildInactivityLogoutMessage(timeoutMs));
+              await signOut(auth).catch(() => {});
+              setCurrentUser(null);
+              setUserProfile(null);
+              setInstitution(null);
+              setIsLoading(false);
+              return true;
+            }
+            touchLastActivity(user.uid);
+            return false;
+          };
+
           // 2. Fetch profile from 'teachers' collection — BYPASS IndexedDB cache to get fresh server data
           const profileDocRef = doc(db, "teachers", user.uid);
           let profileSnap;
@@ -432,12 +499,14 @@ export default function App() {
 
           // Check if Senior Super User
           if (userEmail === 'system@flawlex.com' || profileData?.isSeniorSuperUser) {
-            setUserProfile({
+            const seniorProfile = {
               isSeniorSuperUser: true,
               name: "Senior Super User",
               email: user.email,
-              ...profileData
-            });
+              ...profileData,
+            };
+            if (await enforceColdStartInactivity(seniorProfile, user.email)) return;
+            setUserProfile(seniorProfile);
             setIsLoading(false);
             return;
           }
@@ -500,33 +569,48 @@ export default function App() {
 
           // 4. Handle Admin vs Teacher profile state
           if (isAdminUser) {
-            setUserProfile({
+            const adminProfile = {
               isAdmin: true,
               name: profileData?.name || "Admin",
               email: user.email,
               institutionId: userInstId,
-              ...profileData
-            });
+              ...profileData,
+            };
+            if (await enforceColdStartInactivity(adminProfile, user.email)) return;
+            setUserProfile(adminProfile);
 
             // Unblock UI immediately so Admin dashboard renders with zero delay
             setIsLoading(false);
             return;
           } else if (isBeceMockProfile(profileData)) {
             // Dedicated Basic 9 BECE Mock Coordinator login
-            setUserProfile({
+            const mockProfile = {
               ...profileData,
               role: BECE_MOCK_ROLE,
               email: user.email,
               institutionId: userInstId,
-            });
+            };
+            if (await enforceColdStartInactivity(mockProfile, user.email)) return;
+            setUserProfile(mockProfile);
             setIsLoading(false);
             return;
           } else {
             // Teacher with valid profile
             const currentProf = profileData;
+            if (await enforceColdStartInactivity(currentProf, user.email)) return;
             setUserProfile(currentProf);
 
+            const savedNav = readNavState(user.uid);
+            const isDedicatedSub = currentProf?.role === 'subject_teacher';
+            const restoredTab = resolveValidTab(
+              savedNav.teacherTab,
+              isDedicatedSub ? VALID_SUBJECT_TEACHER_TABS : VALID_TEACHER_TABS,
+              isDedicatedSub ? 'gradebook' : 'dashboard'
+            );
+            setActiveTab(restoredTab);
+
             // If this is a Basic 9 Class Teacher (Form Master), check if the Headmaster has activated the school's Basic 9 Mock Portal
+            let discoveredMockDocUid = null;
             if (
               currentProf?.role !== 'subject_teacher' &&
               isBasic9ClassName(currentProf?.assignedClass) &&
@@ -540,20 +624,33 @@ export default function App() {
                 );
                 const mSnap = await getDocs(qMock);
                 if (!mSnap.empty) {
-                  setSchoolMockDocUid(mSnap.docs[0].id);
+                  discoveredMockDocUid = mSnap.docs[0].id;
+                  setSchoolMockDocUid(discoveredMockDocUid);
                 }
               } catch (mockErr) {
                 console.warn("Basic 9 Mock lookup skipped:", mockErr);
               }
             }
 
+            if (discoveredMockDocUid && savedNav.teacherViewingMockPortal === true) {
+              setViewingMockPortal(true);
+            }
+
             const classesList = buildAccessibleClasses(currentProf, user.uid);
             setAccessibleClasses(classesList);
 
             const storedClassUid = sessionStorage.getItem('targetViewingClassUid');
-            const chosenClass = classesList.find(c => c.classUid === storedClassUid) || classesList[0] || null;
+            const preferredClassUid = storedClassUid || savedNav.teacherClassUid || '';
+            const chosenClass = classesList.find(c => c.classUid === preferredClassUid) || classesList[0] || null;
             setActiveClassEntry(chosenClass);
             sessionStorage.removeItem('targetViewingClassUid');
+
+            const restoredSubKey = chosenClass?.classUid
+              ? savedNav.teacherSubjectByClass?.[chosenClass.classUid] || ''
+              : '';
+            setTeacherSubjectKey(restoredSubKey);
+
+            navHydratedUidRef.current = user.uid;
 
             // If dedicated subject teacher has no classes allocated yet, do NOT auto-create a school doc
             if (currentProf?.role === 'subject_teacher' && !chosenClass) {
@@ -843,12 +940,14 @@ export default function App() {
         }
 
         const storedViewTerm = sessionStorage.getItem('targetViewingTerm');
+        const savedNavTerm = readNavState(authUid || uid)?.teacherViewingTerm || '';
+        const preferredViewTerm = storedViewTerm || savedNavTerm;
         const viewTerm =
           !isSubTeacherForThisClass &&
-          storedViewTerm &&
-          loadedTerms[storedViewTerm] &&
-          isTermSelectable(storedViewTerm, loadedActiveTerm)
-            ? storedViewTerm
+          preferredViewTerm &&
+          loadedTerms[preferredViewTerm] &&
+          isTermSelectable(preferredViewTerm, loadedActiveTerm)
+            ? preferredViewTerm
             : loadedActiveTerm;
 
         setTermData(loadedTerms);
@@ -1674,13 +1773,133 @@ export default function App() {
 
 
 
+  // Persist Teacher / Subject Teacher working location in sessionStorage so refreshes return right where they were
+  useEffect(() => {
+    const uid = currentUser?.uid;
+    if (!uid || navHydratedUidRef.current !== uid) return;
+    if (userProfile?.isAdmin || userProfile?.isSeniorSuperUser || isBeceMockProfile(userProfile)) return;
+
+    patchNavState(uid, {
+      teacherTab: activeTab,
+      teacherViewingTerm: viewingTerm,
+      teacherClassUid: activeClassEntry?.classUid || '',
+      teacherViewingMockPortal: Boolean(viewingMockPortal),
+    });
+  }, [currentUser?.uid, userProfile, activeTab, viewingTerm, activeClassEntry?.classUid, viewingMockPortal]);
+
+  // Role-based inactivity auto-logout watcher:
+  // - Senior Super Admin & Headteachers: 6 hours of inactivity
+  // - Class, Subject & Basic 9 Mock Teachers: 72 hours (3 days) of inactivity
+  // Cross-tab activity syncs via localStorage; pauses automatically if offline marks are waiting to sync.
+  useEffect(() => {
+    if (publicReportToken || !currentUser?.uid || !userProfile || !auth) return undefined;
+
+    const uid = currentUser.uid;
+    const timeoutMs = getInactivityTimeoutMs({
+      userProfile,
+      userEmail: currentUser.email,
+    });
+    inactivitySigningOutRef.current = false;
+
+    let lastLocalTouchMs = Date.now();
+    if (!readLastActivity(uid)) {
+      touchLastActivity(uid, lastLocalTouchMs);
+    }
+
+    const checkInactivityAndSignOutIfExpired = async () => {
+      if (inactivitySigningOutRef.current) return false;
+      const lastAct = readLastActivity(uid);
+      if (!isSessionInactiveExpired({ lastActivityMs: lastAct, timeoutMs })) {
+        return false;
+      }
+
+      // Protect unsynced offline marks: try to flush first if online; if still queued, defer sign-out
+      if (pendingGradeQueueRef.current.size > 0 || hasPendingOfflineGradeSaves()) {
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          await flushPendingGradeSaves().catch(() => {});
+        }
+        if (pendingGradeQueueRef.current.size > 0 || hasPendingOfflineGradeSaves()) {
+          return false;
+        }
+      }
+
+      inactivitySigningOutRef.current = true;
+      const noticeMsg = buildInactivityLogoutMessage(timeoutMs);
+      clearLastActivity(uid);
+      clearNavState(uid);
+      navHydratedUidRef.current = '';
+      setInactivityNotice(noticeMsg);
+      setViewingMockPortal(false);
+      setActiveTab('dashboard');
+
+      try {
+        await signOut(auth);
+      } catch (e) {
+        console.error('Inactivity sign-out error:', e);
+      }
+      return true;
+    };
+
+    const recordUserActivity = () => {
+      const now = Date.now();
+      // If returning after an idle period that already exceeded the limit, enforce logout instead of resetting the clock
+      const storedLast = readLastActivity(uid);
+      if (storedLast && isSessionInactiveExpired({ lastActivityMs: storedLast, nowMs: now, timeoutMs })) {
+        checkInactivityAndSignOutIfExpired();
+        return;
+      }
+      if (now - lastLocalTouchMs >= ACTIVITY_THROTTLE_MS) {
+        lastLocalTouchMs = now;
+        touchLastActivity(uid, now);
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      checkInactivityAndSignOutIfExpired().then((signedOut) => {
+        if (!signedOut) {
+          const now = Date.now();
+          lastLocalTouchMs = now;
+          touchLastActivity(uid, now);
+        }
+      });
+    };
+
+    const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll', 'mousemove'];
+    activityEvents.forEach((evt) => {
+      window.addEventListener(evt, recordUserActivity, { passive: true });
+    });
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const intervalId = window.setInterval(() => {
+      checkInactivityAndSignOutIfExpired();
+    }, INACTIVITY_CHECK_INTERVAL_MS);
+
+    return () => {
+      activityEvents.forEach((evt) => {
+        window.removeEventListener(evt, recordUserActivity);
+      });
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [publicReportToken, currentUser?.uid, currentUser?.email, userProfile]);
+
   const handleLogout = async () => {
     if (pendingGradeQueueRef.current.size > 0) {
       await flushPendingGradeSaves().catch(() => {});
     }
+    const uid = currentUser?.uid || auth?.currentUser?.uid || '';
+    if (uid) {
+      clearNavState(uid);
+      clearLastActivity(uid);
+    }
+    navHydratedUidRef.current = '';
     try {
       localStorage.removeItem('school_active_tab');
     } catch {}
+    setViewingMockPortal(false);
     setActiveTab('dashboard');
     if (auth) {
       try {
@@ -1714,6 +1933,11 @@ export default function App() {
       <>
         <Login
           onLoginSuccess={(user) => {
+            if (user?.uid) {
+              clearNavState(user.uid);
+              touchLastActivity(user.uid);
+            }
+            setViewingMockPortal(false);
             setActiveTab('dashboard');
             setCurrentUser(user);
           }}
@@ -1738,7 +1962,7 @@ export default function App() {
 if (userProfile?.isSeniorSuperUser) {
   return (
     <>
-      <SeniorSuperUserPanel onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />
+      <SeniorSuperUserPanel currentUser={currentUser} onLogout={handleLogout} theme={theme} toggleTheme={toggleTheme} />
       <Toaster
         position="top-center"
         toastOptions={{
@@ -2179,6 +2403,16 @@ if (userProfile?.isSeniorSuperUser) {
               onSave={handleSaveGrades}
               onSaveMultipleSubjects={handleSaveMultipleSubjects}
               teacherSubjects={gradebookSubjects}
+              initialSubjectKey={teacherSubjectKey}
+              onSubjectChange={(subKey) => {
+                setTeacherSubjectKey(subKey);
+                if (currentUser?.uid && activeSchoolDocId && subKey) {
+                  const prevMap = readNavState(currentUser.uid)?.teacherSubjectByClass || {};
+                  patchNavState(currentUser.uid, {
+                    teacherSubjectByClass: { ...prevMap, [activeSchoolDocId]: subKey },
+                  });
+                }
+              }}
               metadata={effectiveMetadata}
               isReadOnly={isReadOnly}
               readOnlyReason={readOnlyReason}
@@ -2191,6 +2425,16 @@ if (userProfile?.isSeniorSuperUser) {
               onSaveMultipleSubjects={handleSaveMultipleSubjects}
               isSubjectTeacherMode={isSubjectTeacherMode}
               teacherSubjects={gradebookSubjects}
+              initialSubjectKey={teacherSubjectKey}
+              onSubjectChange={(subKey) => {
+                setTeacherSubjectKey(subKey);
+                if (currentUser?.uid && activeSchoolDocId && subKey) {
+                  const prevMap = readNavState(currentUser.uid)?.teacherSubjectByClass || {};
+                  patchNavState(currentUser.uid, {
+                    teacherSubjectByClass: { ...prevMap, [activeSchoolDocId]: subKey },
+                  });
+                }
+              }}
               isReadOnly={isReadOnly}
               readOnlyReason={readOnlyReason}
             />

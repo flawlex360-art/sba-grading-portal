@@ -87,6 +87,12 @@ import { cleanupExpiredParentReportsInDoc } from '../utils/schoolDataHandlers';
 import { GHANA_COA_DATA_URI } from '../utils/logoAsset';
 import SchoolCrestImage from './SchoolCrestImage';
 import Basic9ParentsSmsTab from './Basic9ParentsSmsTab';
+import {
+  VALID_MOCK_TABS,
+  patchNavState,
+  readNavState,
+  resolveValidTab,
+} from '../utils/sessionPersistence';
 
 const MOCK_TABS = [
   { id: 'home', name: 'Mock Home', icon: LayoutDashboard },
@@ -130,7 +136,10 @@ export default function Basic9MockPortal({
   onBackToSba,
   onInstitutionUpdate,
 }) {
-  const [activeTab, setActiveTab] = useState('home');
+  const savedMockNav = readNavState(currentUser?.uid)?.mockNavByDoc?.[mockDocUid] || {};
+  const [activeTab, setActiveTab] = useState(() =>
+    resolveValidTab(savedMockNav.tab, VALID_MOCK_TABS, 'home')
+  );
   const [loading, setLoading] = useState(true);
   const [portalData, setPortalData] = useState(null);
   const [saveState, setSaveState] = useState('synced'); // 'synced' | 'saving' | 'error'
@@ -151,9 +160,24 @@ export default function Basic9MockPortal({
   const [candSearch, setCandSearch] = useState('');
 
   // Score Entry UI state
-  const [activeSubKey, setActiveSubKey] = useState('ENG. LANG.');
+  const [activeSubKey, setActiveSubKey] = useState(() => savedMockNav.subKey || 'ENG. LANG.');
   const [activeRowSn, setActiveRowSn] = useState(null);
   const scoreInputRefs = useRef({});
+
+  // Persist active mock tab & subject so refreshes stay on the current view
+  useEffect(() => {
+    if (!currentUser?.uid || !mockDocUid) return;
+    const prevAll = readNavState(currentUser.uid)?.mockNavByDoc || {};
+    patchNavState(currentUser.uid, {
+      mockNavByDoc: {
+        ...prevAll,
+        [mockDocUid]: {
+          tab: activeTab,
+          subKey: activeSubKey,
+        },
+      },
+    });
+  }, [currentUser?.uid, mockDocUid, activeTab, activeSubKey]);
 
   // Broadsheet UI state
   const [bsSearch, setBsSearch] = useState('');
@@ -215,7 +239,11 @@ export default function Basic9MockPortal({
           };
           setPortalData(hydrated);
           latestDataRef.current = hydrated;
-          if (normSubjects[0]) setActiveSubKey(normSubjects[0].key);
+          if (normSubjects.length > 0) {
+            setActiveSubKey((prev) =>
+              normSubjects.some((s) => s.key === prev) ? prev : normSubjects[0].key
+            );
+          }
 
           // Automatically purge any expired 30-day parent report links (free Spark-plan TTL cleanup)
           if (Array.isArray(data.activeParentReportLinks) && data.activeParentReportLinks.length > 0) {

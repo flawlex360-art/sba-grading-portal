@@ -67,6 +67,7 @@ import {
   saveParentContactsTransaction,
   saveStudentReportTransaction,
 } from '../utils/schoolDataHandlers';
+import { patchNavState } from '../utils/sessionPersistence';
 
 const WORKSPACE_TABS = [
   { id: 'dashboard', name: 'Home', icon: LayoutDashboard },
@@ -123,6 +124,16 @@ export default function AdminClassWorkspace({
   useEffect(() => {
     setJumpSubjectKey(initialSubjectKey || '');
   }, [initialSubjectKey, selectedClass?.uid]);
+
+  // Persist Headteacher's active workspace tab & term so page refresh lands right back here
+  useEffect(() => {
+    if (!adminUser?.uid || !selectedClass?.uid) return;
+    patchNavState(adminUser.uid, {
+      adminSelectedClassUid: selectedClass.uid,
+      adminWorkspaceTab: activeTab,
+      adminWorkspaceTerm: selectedTerm,
+    });
+  }, [adminUser?.uid, selectedClass?.uid, activeTab, selectedTerm]);
 
   // Always start at the top of the page when entering the class workspace, switching classes, or changing class tabs
   // (keyed strictly on selectedClass?.uid and activeTab so live saves/snapshots never disrupt scroll position)
@@ -692,6 +703,11 @@ export default function AdminClassWorkspace({
               onSaveMultipleSubjects={handleSaveMultipleSubjects}
               teacherSubjects={teacherSubjects}
               initialSubjectKey={jumpSubjectKey}
+              onSubjectChange={(subKey) => {
+                if (adminUser?.uid && subKey) {
+                  patchNavState(adminUser.uid, { adminWorkspaceSubjectKey: subKey });
+                }
+              }}
               metadata={mergedMetadata}
               isReadOnly={false}
             />
@@ -705,6 +721,11 @@ export default function AdminClassWorkspace({
               isSubjectTeacherMode={false}
               teacherSubjects={teacherSubjects}
               initialSubjectKey={jumpSubjectKey}
+              onSubjectChange={(subKey) => {
+                if (adminUser?.uid && subKey) {
+                  patchNavState(adminUser.uid, { adminWorkspaceSubjectKey: subKey });
+                }
+              }}
               isReadOnly={false}
             />
           )

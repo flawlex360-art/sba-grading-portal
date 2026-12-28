@@ -2,13 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, isConfigValid, getFirebaseConfig } from '../utils/firebase';
 import { doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
-import { LogIn, Key, Mail, Lock, ShieldAlert, AlertCircle, HelpCircle, Save, Settings, Eye, EyeOff, X } from 'lucide-react';
+import { LogIn, Key, Mail, Lock, ShieldAlert, AlertCircle, Clock, HelpCircle, Save, Settings, Eye, EyeOff, X } from 'lucide-react';
 import { MADIFOR_LOGO_DATA_URI } from '../utils/logoAsset';
+import {
+  clearInactivityNotice,
+  clearNavState,
+  consumeInactivityNotice,
+  touchLastActivity,
+} from '../utils/sessionPersistence';
 
 export default function Login({ onLoginSuccess }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [inactivityNotice, setInactivityNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   
@@ -27,6 +34,10 @@ export default function Login({ onLoginSuccess }) {
     if (deletedErr) {
       setError(deletedErr);
       sessionStorage.removeItem('auth_deleted_error');
+    }
+    const timeoutMsg = consumeInactivityNotice();
+    if (timeoutMsg) {
+      setInactivityNotice(timeoutMsg);
     }
   }, []);
 
@@ -50,8 +61,13 @@ export default function Login({ onLoginSuccess }) {
   const handleRegisterSystem = async () => {
     setLoading(true);
     setError('');
+    setInactivityNotice('');
     try {
+      try { sessionStorage.setItem('websba_fresh_login_pending', '1'); } catch {}
       const userCredential = await createUserWithEmailAndPassword(auth, 'system@flawlex.com', password);
+      touchLastActivity(userCredential.user.uid);
+      clearNavState(userCredential.user.uid);
+      clearInactivityNotice();
       const teacherDocRef = doc(db, "teachers", userCredential.user.uid);
       await setDoc(teacherDocRef, {
         name: "Senior Super User",
@@ -62,6 +78,7 @@ export default function Login({ onLoginSuccess }) {
       });
       onLoginSuccess(userCredential.user);
     } catch (err) {
+      try { sessionStorage.removeItem('websba_fresh_login_pending'); } catch {}
       console.error(err);
       setError(err.message || "Failed to register System account.");
     } finally {
@@ -84,13 +101,19 @@ export default function Login({ onLoginSuccess }) {
 
     setLoading(true);
     setError('');
+    setInactivityNotice('');
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
 
+      // Mark fresh interactive login before Firebase fires onAuthStateChanged
+      try { sessionStorage.setItem('websba_fresh_login_pending', '1'); } catch {}
+
       // Authenticate with Firebase Auth FIRST (required under locked-down Firestore security rules)
       const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
       const signedInUid = userCredential.user.uid;
+      touchLastActivity(signedInUid);
+      clearInactivityNotice();
 
       // Post-auth verification: ensure the signed-in account still has an active Firestore profile
       if (normalizedEmail !== 'system@flawlex.com') {
@@ -136,8 +159,11 @@ export default function Login({ onLoginSuccess }) {
       // Reset on success
       setFailedAttempts(0);
       setLockoutTimer(0);
+      clearNavState(signedInUid);
+      touchLastActivity(signedInUid);
       onLoginSuccess(userCredential.user);
     } catch (err) {
+      try { sessionStorage.removeItem('websba_fresh_login_pending'); } catch {}
       console.error(err);
       
       const newAttempts = failedAttempts + 1;
@@ -242,6 +268,13 @@ export default function Login({ onLoginSuccess }) {
             Sign in to access your classroom spreadsheets and report cards
           </p>
         </div>
+
+        {inactivityNotice && !error && (
+          <div className="bg-amber-950/50 border border-amber-500/40 text-amber-100 rounded-lg p-3.5 text-xs flex gap-2.5 mb-6 shadow-md">
+            <Clock className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-400" />
+            <p className="leading-relaxed font-medium">{inactivityNotice}</p>
+          </div>
+        )}
 
         {error && (
           <div className="bg-zinc-900 border border-zinc-800 text-white rounded-lg p-3.5 text-xs flex gap-2.5 mb-6 animate-pulse shadow-md">

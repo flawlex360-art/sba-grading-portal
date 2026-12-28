@@ -48,6 +48,7 @@ export default function KgAssessmentBook({
   onSaveMultipleSubjects,
   teacherSubjects,
   initialSubjectKey = '',
+  onSubjectChange = null,
   metadata = {},
   isReadOnly = false,
   readOnlyReason = null,
@@ -77,6 +78,13 @@ export default function KgAssessmentBook({
 
   activeTabKeyRef.current = activeTab?.key || '';
   latestPropsRef.current = { onSave, isReadOnly };
+
+  // Report active learning area changes upward so page refreshes restore the exact area
+  useEffect(() => {
+    if (typeof onSubjectChange === 'function' && activeTab?.key) {
+      onSubjectChange(activeTab.key);
+    }
+  }, [activeTab?.key]);
 
   const clearPendingAutoSave = () => {
     if (autoSaveTimerRef.current) {

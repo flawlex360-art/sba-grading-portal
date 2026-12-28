@@ -77,13 +77,29 @@ import {
   appendSmsLogInDoc,
   recordInstitutionSmsUsageTransaction,
 } from '../utils/schoolDataHandlers';
+import {
+  VALID_ADMIN_TABS,
+  VALID_WORKSPACE_TABS,
+  patchNavState,
+  readNavState,
+  resolveValidTab,
+} from '../utils/sessionPersistence';
 
 export default function AdminPanel({ adminUser, onLogout, theme, toggleTheme, institution: propInstitution, onInstitutionUpdate }) {
-  const [adminTab, setAdminTab] = useState('accounts');
+  const [adminTab, setAdminTab] = useState(() => {
+    const saved = readNavState(adminUser?.uid);
+    return resolveValidTab(saved.adminTab, VALID_ADMIN_TABS, 'accounts');
+  });
   const [teachers, setTeachers] = useState([]);
   const [teachersLoading, setTeachersLoading] = useState(true);
   const [institution, setInstitution] = useState(propInstitution);
   const [editingSubjectTeacherId, setEditingSubjectTeacherId] = useState('');
+
+  useEffect(() => {
+    if (adminUser?.uid && adminTab) {
+      patchNavState(adminUser.uid, { adminTab });
+    }
+  }, [adminUser?.uid, adminTab]);
 
   const handlePackageSaved = (updated) => {
     const next = institution ? { ...institution, ...updated } : updated;
@@ -2999,18 +3015,41 @@ function AdminOverviewTab({
   setPrintSingleStudent,
   setPrintData,
 }) {
+  const savedOverviewNav = readNavState(adminUser?.uid);
+  const defaultSchoolTerm = institution?.activeTerm || 'Term 1';
+  const restoredReadinessTerm =
+    savedOverviewNav.adminReadinessTerm && isTermSelectable(savedOverviewNav.adminReadinessTerm, defaultSchoolTerm)
+      ? savedOverviewNav.adminReadinessTerm
+      : defaultSchoolTerm;
+  const restoredWorkspaceTerm =
+    savedOverviewNav.adminWorkspaceTerm && isTermSelectable(savedOverviewNav.adminWorkspaceTerm, defaultSchoolTerm)
+      ? savedOverviewNav.adminWorkspaceTerm
+      : defaultSchoolTerm;
+
   const [classData, setClassData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedClass, setSelectedClass] = useState(null);
-  const [workspaceInitialTab, setWorkspaceInitialTab] = useState('positions');
-  const [workspaceInitialSubjectKey, setWorkspaceInitialSubjectKey] = useState('');
-  const [selectedTerm, setSelectedTerm] = useState(institution?.activeTerm || 'Term 1');
-  const [readinessTerm, setReadinessTerm] = useState(institution?.activeTerm || 'Term 1');
+  const [workspaceInitialTab, setWorkspaceInitialTab] = useState(() =>
+    resolveValidTab(savedOverviewNav.adminWorkspaceTab, VALID_WORKSPACE_TABS, 'positions')
+  );
+  const [workspaceInitialSubjectKey, setWorkspaceInitialSubjectKey] = useState(
+    () => savedOverviewNav.adminWorkspaceSubjectKey || ''
+  );
+  const [selectedTerm, setSelectedTerm] = useState(restoredWorkspaceTerm);
+  const [readinessTerm, setReadinessTerm] = useState(restoredReadinessTerm);
+  const hasRestoredWorkspaceRef = useRef(false);
 
   useEffect(() => {
-    setReadinessTerm(institution?.activeTerm || 'Term 1');
+    const nextActive = institution?.activeTerm || 'Term 1';
+    setReadinessTerm((curr) => (isTermSelectable(curr, nextActive) ? curr : nextActive));
   }, [institution?.activeTerm]);
+
+  useEffect(() => {
+    if (adminUser?.uid && readinessTerm) {
+      patchNavState(adminUser.uid, { adminReadinessTerm: readinessTerm });
+    }
+  }, [adminUser?.uid, readinessTerm]);
 
   useEffect(() => {
     async function loadData() {
@@ -3030,6 +3069,18 @@ function AdminOverviewTab({
           };
         }));
         setClassData(enriched);
+        if (!hasRestoredWorkspaceRef.current) {
+          hasRestoredWorkspaceRef.current = true;
+          const savedClassUid = readNavState(adminUser?.uid).adminSelectedClassUid;
+          if (savedClassUid) {
+            const match = enriched.find((c) => c.uid === savedClassUid);
+            if (match) {
+              setSelectedClass(match);
+            } else if (adminUser?.uid) {
+              patchNavState(adminUser.uid, { adminSelectedClassUid: '' });
+            }
+          }
+        }
       } catch (e) {
         console.error(e);
       } finally {
@@ -3117,11 +3168,24 @@ function AdminOverviewTab({
         onSelectClass={(nextCls) => {
           setWorkspaceInitialSubjectKey('');
           setSelectedClass(nextCls);
+          if (adminUser?.uid && nextCls?.uid) {
+            patchNavState(adminUser.uid, {
+              adminSelectedClassUid: nextCls.uid,
+              adminWorkspaceSubjectKey: '',
+            });
+          }
         }}
         onBack={() => {
           setSelectedClass(null);
           setWorkspaceInitialTab('positions');
           setWorkspaceInitialSubjectKey('');
+          if (adminUser?.uid) {
+            patchNavState(adminUser.uid, {
+              adminSelectedClassUid: '',
+              adminWorkspaceTab: 'positions',
+              adminWorkspaceSubjectKey: '',
+            });
+          }
           if (typeof window !== 'undefined') {
             window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
             if (document.documentElement) document.documentElement.scrollTop = 0;
@@ -3391,12 +3455,27 @@ function AdminOverviewTab({
   );
 }
 
-function useAdminClassRecords(institution = null) {
-  const [selectedTeacherId, setSelectedTeacherId] = useState('');
+function useAdminClassRecords(institution = null, adminUid = '', storageKey = '') {
+  const initialSaved = adminUid && storageKey ? readNavState(adminUid)?.[storageKey] || {} : {};
+  const [selectedTeacherId, setSelectedTeacherId] = useState(() => initialSaved.classUid || '');
   const [classData, setClassData] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [selectedTerm, setSelectedTerm] = useState(institution?.activeTerm || 'Term 1');
+  const [selectedTerm, setSelectedTerm] = useState(() => {
+    const active = institution?.activeTerm || 'Term 1';
+    return initialSaved.term && isTermSelectable(initialSaved.term, active) ? initialSaved.term : active;
+  });
   const classDataRef = useRef(null);
+  const savedTermRef = useRef(initialSaved.term || '');
+
+  useEffect(() => {
+    if (!adminUid || !storageKey) return;
+    patchNavState(adminUid, {
+      [storageKey]: {
+        classUid: selectedTeacherId || '',
+        term: selectedTerm || '',
+      },
+    });
+  }, [adminUid, storageKey, selectedTeacherId, selectedTerm]);
 
   const updateClassData = (updater) => {
     setClassData((prev) => {
@@ -3422,7 +3501,12 @@ function useAdminClassRecords(institution = null) {
         if (docSnap.exists()) {
           const sData = docSnap.data();
           const activeTermVal = institution?.activeTerm || sData.activeTerm || 'Term 1';
-          setSelectedTerm(activeTermVal);
+          const preservedTerm =
+            savedTermRef.current && isTermSelectable(savedTermRef.current, activeTermVal)
+              ? savedTermRef.current
+              : activeTermVal;
+          savedTermRef.current = '';
+          setSelectedTerm(preservedTerm);
           classDataRef.current = sData;
           setClassData(sData);
         } else {
@@ -3521,7 +3605,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
     loading,
     selectedTerm,
     setSelectedTerm,
-  } = useAdminClassRecords(institution);
+  } = useAdminClassRecords(institution, adminUser?.uid, 'adminReportsSelection');
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
   const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata, institution);
@@ -3648,7 +3732,7 @@ function AdminParentsSmsTab({ teachers, institution, adminUser, onSmsPackageUpda
     loading,
     selectedTerm,
     setSelectedTerm,
-  } = useAdminClassRecords(institution);
+  } = useAdminClassRecords(institution, adminUser?.uid, 'adminParentsSelection');
 
   const selectedTeacher = teachers.find(t => t.uid === selectedTeacherId);
   const { level: reportLevel, subjectMap, subjectsList, teacherSubjects: tSubjects } = buildTeacherSubjectInfo(selectedTeacher, classData?.metadata, institution);
