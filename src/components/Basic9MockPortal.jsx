@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   BarChart3,
@@ -96,6 +97,7 @@ import {
 } from '../utils/sessionPersistence';
 import { canSharePdfFiles, shareOrDownloadPdf } from '../utils/mobilePdfShare';
 import { appHistory, useAndroidBackButton, useDisablePullToRefresh } from '../utils/mobileUxHelpers';
+import { useStickyTableHeader } from '../utils/useStickyTableHeader';
 
 const MOCK_TABS = [
   { id: 'home', name: 'Mock Home', icon: LayoutDashboard },
@@ -166,6 +168,9 @@ export default function Basic9MockPortal({
   const [activeSubKey, setActiveSubKey] = useState(() => savedMockNav.subKey || 'ENG. LANG.');
   const [activeRowSn, setActiveRowSn] = useState(null);
   const scoreInputRefs = useRef({});
+  const mockScoreContainerRef = useRef(null);
+  const mockScoreTableRef = useRef(null);
+  const mockScoreTheadRef = useRef(null);
 
   // Persist active mock tab & subject so refreshes stay on the current view
   useEffect(() => {
@@ -248,6 +253,20 @@ export default function Basic9MockPortal({
   }, [embedded, Boolean(onBackToSba)]);
 
   useDisablePullToRefresh(activeTab === 'scores');
+  const mockStickyHeader = useStickyTableHeader({
+    containerRef: mockScoreContainerRef,
+    tableRef: mockScoreTableRef,
+    theadRef: mockScoreTheadRef,
+    enabled: !loading && activeTab === 'scores' && (portalData?.candidates?.length || 0) > 0,
+    deps: [
+      loading,
+      activeTab,
+      activeSubKey,
+      portalData?.activeMockId || '',
+      portalData?.mocks?.[portalData?.activeMockId]?.entryMode || '',
+      portalData?.candidates?.length || 0,
+    ],
+  });
   useAndroidBackButton(pdfModalOpen, () => {
     if (!isGeneratingPdf && !isPrintingReports) setPdfModalOpen(false);
   });
@@ -2014,9 +2033,9 @@ export default function Basic9MockPortal({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="gradebook-table w-full text-xs border-collapse">
-                  <thead className="bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 uppercase font-bold">
+              <div ref={mockScoreContainerRef} className="overflow-x-auto">
+                <table ref={mockScoreTableRef} className="gradebook-table w-full text-xs border-collapse">
+                  <thead ref={mockScoreTheadRef} className="bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 uppercase font-bold">
                     <tr>
                       <th className="hidden sm:table-cell px-2.5 py-2.5 w-10 text-center">S/N</th>
                       <th className="hidden md:table-cell px-2.5 py-2.5 w-28 text-center">Index No.</th>
@@ -2181,6 +2200,58 @@ export default function Basic9MockPortal({
                   </tbody>
                 </table>
               </div>
+
+              {mockStickyHeader.visible && typeof document !== 'undefined' && createPortal(
+                <div
+                  className="no-print fixed z-30 shadow-md border-b border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900"
+                  style={{
+                    top: `${mockStickyHeader.top}px`,
+                    left: `${mockStickyHeader.left}px`,
+                    width: `${mockStickyHeader.width}px`,
+                  }}
+                >
+                  <div
+                    ref={mockStickyHeader.floatingScrollRef}
+                    onScroll={mockStickyHeader.handleFloatingScroll}
+                    className="overflow-x-auto no-scrollbar"
+                  >
+                    <table
+                      className="gradebook-table text-xs border-collapse"
+                      style={{
+                        tableLayout: 'fixed',
+                        width: `${mockStickyHeader.tableWidth}px`,
+                      }}
+                    >
+                      <colgroup>
+                        {mockStickyHeader.colWidths.map((w, idx) => (
+                          <col key={idx} style={{ width: `${w}px`, minWidth: `${w}px` }} />
+                        ))}
+                      </colgroup>
+                      <thead className="bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 uppercase font-bold">
+                        <tr>
+                          <th className="hidden sm:table-cell px-2.5 py-2.5 text-center">S/N</th>
+                          <th className="hidden md:table-cell px-2.5 py-2.5 text-center">Index No.</th>
+                          <th className="sticky left-0 z-20 bg-zinc-100 dark:bg-zinc-900 sticky-name-col px-2.5 sm:px-3 py-2.5 text-left">Candidate Name</th>
+                          {isSplitMode ? (
+                            <>
+                              <th className="px-2 py-2.5 text-center">Paper 1 (40)</th>
+                              <th className="px-2 py-2.5 text-center">Paper 2 (60)</th>
+                              <th className="px-2 py-2.5 text-center">Total (100)</th>
+                            </>
+                          ) : (
+                            <th className="px-2 py-2.5 text-center">Mock Score (100)</th>
+                          )}
+                          <th className="px-2 py-2.5 text-center">Grade</th>
+                          <th className="px-2 py-2.5 text-center">Rank</th>
+                          <th className="px-2.5 py-2.5 text-left">Remark</th>
+                          <th className="px-2 py-2.5 text-center">ABS</th>
+                        </tr>
+                      </thead>
+                    </table>
+                  </div>
+                </div>,
+                document.body
+              )}
             </div>
           </div>
         )}

@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Save, FileSpreadsheet, Check, Lock, AlertTriangle, CloudOff, Loader2, UserX } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getOrdinalSuffix, calculateStudentSubjectScores } from '../utils/calculations';
 import ExamAbsenteesModal from './ExamAbsenteesModal';
 import { useDisablePullToRefresh } from '../utils/mobileUxHelpers';
+import { useStickyTableHeader } from '../utils/useStickyTableHeader';
 import {
   getNextCellOnKeyDown,
   getCellInputKey,
@@ -63,11 +65,21 @@ export default function Gradebook({
   const latestPropsRef = useRef({ onSave, isReadOnly });
   const inputRefs = useRef({});
   const tableContainerRef = useRef(null);
+  const tableRef = useRef(null);
+  const theadRef = useRef(null);
   const justFocusedCellRef = useRef(null);
   const examLongPressTimerRef = useRef(null);
   const examLongPressOriginRef = useRef({ x: 0, y: 0 });
 
   useDisablePullToRefresh(!isReadOnly);
+
+  const stickyHeader = useStickyTableHeader({
+    containerRef: tableContainerRef,
+    tableRef,
+    theadRef,
+    enabled: students.length > 0,
+    deps: [students.length, activeTab.key],
+  });
 
   const clearExamLongPress = () => {
     if (examLongPressTimerRef.current) {
@@ -621,8 +633,8 @@ export default function Gradebook({
         </div>
 
         <div ref={tableContainerRef} className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse gradebook-table">
-            <thead className="bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 font-semibold select-none text-center">
+          <table ref={tableRef} className="w-full text-left text-xs border-collapse gradebook-table">
+            <thead ref={theadRef} className="bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 font-semibold select-none text-center">
               <tr>
                 <th className="hidden sm:table-cell px-3 py-2 w-12 text-center" rowSpan={2}>S/N</th>
                 <th className="sticky left-0 z-20 bg-zinc-100 dark:bg-zinc-900 sticky-name-col px-2.5 sm:px-3 py-2 text-left min-w-[132px] max-w-[152px] sm:min-w-[200px] sm:max-w-none" rowSpan={2}>NAMES OF LEARNERS</th>
@@ -656,7 +668,7 @@ export default function Gradebook({
                     key={row.sn}
                     data-row-active={isSelected ? 'true' : 'false'}
                     onClick={() => setActiveRow(row.sn)}
-                    className={`transition-colors text-center scroll-mt-20 scroll-mb-4 ${
+                    className={`transition-colors text-center scroll-mt-36 scroll-mb-4 ${
                       isSelected
                         ? 'bg-blue-100 dark:bg-blue-900/40'
                         : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40'
@@ -826,6 +838,60 @@ export default function Gradebook({
           </table>
         </div>
       </div>
+
+      {/* Pinned Column Titles Overlay (tracks whole-page vertical scroll + syncs horizontal scroll) */}
+      {stickyHeader.visible && typeof document !== 'undefined' && createPortal(
+        <div
+          className="no-print fixed z-30 shadow-md border-b border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900"
+          style={{
+            top: `${stickyHeader.top}px`,
+            left: `${stickyHeader.left}px`,
+            width: `${stickyHeader.width}px`,
+          }}
+        >
+          <div
+            ref={stickyHeader.floatingScrollRef}
+            onScroll={stickyHeader.handleFloatingScroll}
+            className="overflow-x-auto no-scrollbar"
+          >
+            <table
+              className="text-left text-xs border-collapse gradebook-table"
+              style={{
+                tableLayout: 'fixed',
+                width: `${stickyHeader.tableWidth}px`,
+              }}
+            >
+              <colgroup>
+                {stickyHeader.colWidths.map((w, idx) => (
+                  <col key={idx} style={{ width: `${w}px`, minWidth: `${w}px` }} />
+                ))}
+              </colgroup>
+              <thead className="bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 font-semibold select-none text-center">
+                <tr>
+                  <th className="hidden sm:table-cell px-3 py-2 text-center" rowSpan={2}>S/N</th>
+                  <th className="sticky left-0 z-20 bg-zinc-100 dark:bg-zinc-900 sticky-name-col px-2.5 sm:px-3 py-2 text-left" rowSpan={2}>NAMES OF LEARNERS</th>
+                  <th className="px-2 py-1.5 border-b border-zinc-200 dark:border-zinc-800" colSpan={4}>SCHOOL BASED ASSESSMENT (SBA)</th>
+                  <th className="px-3 py-2" rowSpan={2}>SBA TOTAL<br/>(100)</th>
+                  <th className="px-3 py-2" rowSpan={2}>SBA SCALED<br/>(50)</th>
+                  <th className="px-3 py-2" rowSpan={2}>EXAMS<br/>(100)</th>
+                  <th className="px-3 py-2" rowSpan={2}>EXAM SCALED<br/>(50)</th>
+                  <th className="px-3 py-2" rowSpan={2}>OVERALL TOTAL<br/>(100)</th>
+                  <th className="px-3 py-2" rowSpan={2}>GRADE</th>
+                  <th className="px-3 py-2" rowSpan={2}>POSITION</th>
+                  <th className="px-3 py-2 text-left" rowSpan={2}>REMARKS</th>
+                </tr>
+                <tr className="bg-zinc-50 dark:bg-zinc-900/90 text-[10px]">
+                  <th className="px-2 py-1 border-r border-zinc-200 dark:border-zinc-800">TEST 1 (20)</th>
+                  <th className="px-2 py-1 border-r border-zinc-200 dark:border-zinc-800">GW (30)</th>
+                  <th className="px-2 py-1 border-r border-zinc-200 dark:border-zinc-800">TEST 2 (20)</th>
+                  <th className="px-2 py-1">PROJ (30)</th>
+                </tr>
+              </thead>
+            </table>
+          </div>
+        </div>,
+        document.body
+      )}
 
       <ExamAbsenteesModal
         isOpen={absenteesModalOpen}
