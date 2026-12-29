@@ -1,4 +1,13 @@
-import { PROMOTION_THRESHOLD, CLASS_PROGRESSION, isJhsClass, resolveNextClass } from '../constants/promotionMap.js';
+import {
+  PROMOTION_THRESHOLD,
+  PROMOTION_POLICIES,
+  DEFAULT_PROMOTION_POLICY,
+  CLASS_PROGRESSION,
+  isJhsClass,
+  isFinalBeceClass,
+  resolveNextClass,
+  buildRepeatLabel,
+} from '../constants/promotionMap.js';
 import {
   SCHOOL_LEVELS,
   isKgClass,
@@ -428,8 +437,13 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
   if (!currentStudents || currentStudents.length === 0) return [];
 
   const resolvedLevel = resolveSchoolLevel(classLevel, options?.level);
+  const policy = options?.policy || DEFAULT_PROMOTION_POLICY;
+  const threshold = Number.isFinite(Number(options?.threshold))
+    ? Number(options.threshold)
+    : PROMOTION_THRESHOLD;
   const terms = ['Term 1', 'Term 2', 'Term 3'];
   const nextClass = resolveNextClass(classLevel);
+  const isBeceFinal = isFinalBeceClass(classLevel) || /completed|bece/i.test(nextClass);
   const safeSubjects = Array.isArray(subjects) ? subjects : [];
 
   if (resolvedLevel === SCHOOL_LEVELS.KG) {
@@ -449,9 +463,12 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
 
     return currentStudents.map((student) => {
       const assessedEntries = [];
+      const termScores = {};
       terms.forEach((t) => {
         const found = findMatchingStudentAcrossTerm(student, kgTermResults[t]);
         if (found && found.readinessScore !== null && found.assessedCount > 0) {
+          const rounded = Math.round(found.readinessScore * 10) / 10;
+          termScores[t] = rounded;
           assessedEntries.push({ term: t, score: found.readinessScore, status: found.readinessStatus });
         }
       });
@@ -460,7 +477,9 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
         assessedEntries.length > 0
           ? Math.round((assessedEntries.reduce((a, b) => a + b.score, 0) / assessedEntries.length) * 10) / 10
           : null;
-      const ready = readinessPct === null || readinessPct >= 35;
+      const meetsReadiness = readinessPct === null || readinessPct >= 35;
+      // Under GES Wholesale policy, KG learners always transition unless teacher/Head explicitly selects Repeat
+      const passed = policy === PROMOTION_POLICIES.THRESHOLD ? meetsReadiness : true;
       let readinessStatus = 'Pending Observation';
       if (readinessPct !== null) {
         if (readinessPct >= 81.25) readinessStatus = 'Consistently Ready';
@@ -475,13 +494,16 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
         name: student.name,
         isKg: true,
         annualScore: readinessPct,
+        termScores,
         termsCounted: assessedEntries.map((e) => e.term),
         admissionTerm: assessedEntries[0]?.term || null,
         readinessStatus,
-        autoPromotedTo: ready
+        meetsPassMark: meetsReadiness,
+        autoPromotedTo: passed
           ? nextClass
-          : `Extended Readiness in ${classLevel || 'KG'}`,
-        passed: ready,
+          : buildRepeatLabel(classLevel, true),
+        passed,
+        policy,
       };
     });
   }
@@ -521,8 +543,6 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
     }
   });
 
-  const isBeceFinal = /completed|bece/i.test(nextClass);
-
   return currentStudents.map((student) => {
     const studentTerms = {};
 
@@ -548,7 +568,7 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
       });
 
       if (hasScores) {
-        const termPercentage = found.overallTotal / subjectsForTerm.length;
+        const termPercentage = Math.round((found.overallTotal / subjectsForTerm.length) * 10) / 10;
         studentTerms[t] = termPercentage;
       }
     });
@@ -577,36 +597,88 @@ export function computeCumulativePromotion(termData, currentStudents, subjects, 
       weightLabel = availableTerms[0].replace('Term ', 'T') + ' only';
     }
 
+    if (annualScore !== null) {
+      annualScore = Math.round(annualScore * 10) / 10;
+    }
+
+    const meetsPassMark = annualScore === null ? null : annualScore >= threshold;
+
+    // Basic 9 (BECE final class) ALWAYS defaults to 'Completed / BECE' regardless of SBA average
+    // (teachers/Head can still manually select 'Repeat BS. 9' on a specific learner if ever needed).
+    // Under GES Wholesale policy (default), all other learners also promote by default unless
+    // explicitly marked 'Repeat' by the teacher or Headteacher.
+    if (isBeceFinal) {
+      return {
+        sn: student.sn,
+        studentId: student.studentId || '',
+        name: student.name,
+        annualScore,
+        termScores: studentTerms,
+        termsCounted: availableTerms,
+        admissionTerm: availableTerms[0] || null,
+        weightLabel,
+        meetsPassMark,
+        isBeceFinal: true,
+        autoPromotedTo: 'Completed / BECE',
+        passed: true,
+        policy,
+      };
+    }
+
+    if (policy === PROMOTION_POLICIES.GES_WHOLESALE) {
+      return {
+        sn: student.sn,
+        studentId: student.studentId || '',
+        name: student.name,
+        annualScore,
+        termScores: studentTerms,
+        termsCounted: availableTerms,
+        admissionTerm: availableTerms[0] || null,
+        weightLabel,
+        meetsPassMark,
+        isBeceFinal: false,
+        autoPromotedTo: nextClass,
+        passed: true,
+        policy,
+      };
+    }
+
+    // Strict pass-mark cutoff mode
     if (annualScore === null) {
       return {
         sn: student.sn,
         studentId: student.studentId || '',
         name: student.name,
         annualScore: null,
+        termScores: studentTerms,
         termsCounted: [],
         admissionTerm: null,
         weightLabel: '',
+        meetsPassMark: null,
         autoPromotedTo: '',
         passed: null,
+        policy,
       };
     }
 
-    annualScore = Math.round(annualScore * 10) / 10;
-    const passed = annualScore >= PROMOTION_THRESHOLD;
+    const passed = annualScore >= threshold;
     const autoPromotedTo = passed
-      ? (isBeceFinal ? 'Completed / BECE' : nextClass)
-      : `Repeat ${classLevel || 'current class'}`;
+      ? nextClass
+      : buildRepeatLabel(classLevel, false);
 
     return {
       sn: student.sn,
       studentId: student.studentId || '',
       name: student.name,
       annualScore,
+      termScores: studentTerms,
       termsCounted: availableTerms,
       admissionTerm: availableTerms[0] || null,
       weightLabel,
+      meetsPassMark,
       autoPromotedTo,
       passed,
+      policy,
     };
   });
 }

@@ -16,8 +16,10 @@ import {
   FileSpreadsheet,
   Download,
   Lock,
+  ArrowRightLeft,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import MoveLearnersModal from './MoveLearnersModal';
 import { generateGradingSheetDocx } from '../utils/docxGenerator';
 import {
   normalizeStudentName,
@@ -42,7 +44,17 @@ import {
 /**
  * Interactive Mobile-First Class Roster Sheet
  */
-const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, readOnlyReason = null }) => {
+const Roster = ({
+  students = [],
+  metadata = {},
+  onSave,
+  isReadOnly = false,
+  readOnlyReason = null,
+  canMoveLearners = false,
+  availableTransferClasses = [],
+  onMoveLearners = null,
+  viewingTerm = '',
+}) => {
   useDisablePullToRefresh(!isReadOnly);
   const mobileKeyboardOpen = useMobileKeyboardOpen();
   const rowSeqRef = useRef(0);
@@ -145,6 +157,7 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
 
   useAndroidBackButton(pasteModalOpen, () => setPasteModalOpen(false));
   useAndroidBackButton(confirmClearOpen, () => setConfirmClearOpen(false));
@@ -230,6 +243,7 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
       setConfirmDeleteId(null);
       setConfirmClearOpen(false);
       setPasteModalOpen(false);
+      setMoveModalOpen(false);
       setPasteText('');
       setBlankErrorRowIds(new Set());
       setSaveStatus('synced');
@@ -501,12 +515,16 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
     let boys = 0;
     let girls = 0;
     let unset = 0;
+    let repeated = 0;
 
     for (const row of allActive) {
       const g = normalizeGender(row.gender);
       if (g === 'M') boys += 1;
       else if (g === 'F') girls += 1;
       else unset += 1;
+      if (row._rawData?.rolloverStatus === 'repeated') {
+        repeated += 1;
+      }
     }
 
     return {
@@ -515,6 +533,7 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
       boys,
       girls,
       unset,
+      repeated,
     };
   }, [enrolledRows, draftRows]);
 
@@ -527,6 +546,9 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
         return false;
       }
       if (genderFilter === 'ALL') return true;
+      if (genderFilter === 'REPEATED') {
+        return row._rawData?.rolloverStatus === 'repeated';
+      }
       const g = normalizeGender(row.gender);
       if (genderFilter === 'U') {
         // Keep rows just tagged in this Missing-M/F filter session visible so wrong taps can be corrected immediately
@@ -540,6 +562,7 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
     if (isReadOnly) return [];
     // Hide empty draft rows only while filtering by search or gender (except ALL)
     if (normalizedQuery || genderFilter !== 'ALL') {
+      if (genderFilter === 'REPEATED') return [];
       return draftRows.filter((d) => {
         const dName = normalizeStudentName(d.name);
         if (!dName) return false;
@@ -1145,6 +1168,24 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
+            {!isReadOnly && canMoveLearners && availableTransferClasses.length > 0 && stats.savedCount > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (changeSummary.hasChanges) {
+                    const ok = await commitSave({ silent: true, allowReorder: true });
+                    if (!ok) return;
+                  }
+                  setMoveModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-950/60 active:scale-95 transition-all touch-manipulation"
+                title="Promote a repeated learner late or move learners to another class"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                Move / Promote
+              </button>
+            )}
+
             {!isReadOnly && (
               <button
                 type="button"
@@ -1234,6 +1275,19 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
                 }`}
               >
                 No M/F <span className="ml-0.5 font-bold tabular-nums">{stats.unset}</span>
+              </button>
+            )}
+            {(stats.repeated > 0 || genderFilter === 'REPEATED') && (
+              <button
+                type="button"
+                onClick={() => handleFilterChange('REPEATED')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all touch-manipulation ${
+                  genderFilter === 'REPEATED'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-950/50'
+                }`}
+              >
+                Repeated <span className="ml-0.5 font-bold tabular-nums">{stats.repeated}</span>
               </button>
             )}
           </div>
@@ -1345,30 +1399,44 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
                     </td>
 
                     <td className="py-1 px-1.5 sm:px-2 align-middle">
-                      <input
-                        ref={(el) => {
-                          if (el) inputRefs.current[row._rowId] = el;
-                          else delete inputRefs.current[row._rowId];
-                        }}
-                        type="text"
-                        readOnly={isReadOnly}
-                        value={row.name}
-                        onChange={(e) => handleEnrolledNameChange(row._rowId, e.target.value)}
-                        onKeyDown={(e) => handleInputKeyDown(e, row._rowId, false)}
-                        placeholder="SURNAME FIRSTNAME"
-                        enterKeyHint="next"
-                        autoCapitalize="characters"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        aria-label={`Learner ${row.sn} name`}
-                        className={`w-full px-2 py-1.5 rounded-lg text-base sm:text-sm font-medium uppercase tracking-tight transition-all outline-none ${
-                          isBlankName
-                            ? 'bg-white dark:bg-[#09090b] text-red-700 dark:text-red-400 ring-1 ring-red-400 placeholder:text-red-300'
-                            : isReadOnly
-                            ? 'bg-transparent text-zinc-700 dark:text-zinc-300 cursor-default'
-                            : 'bg-transparent text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100/60 dark:hover:bg-zinc-800/50 focus:bg-white dark:focus:bg-[#09090b] focus:ring-1 focus:ring-zinc-400 dark:focus:ring-zinc-600'
-                        }`}
-                      />
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <input
+                          ref={(el) => {
+                            if (el) inputRefs.current[row._rowId] = el;
+                            else delete inputRefs.current[row._rowId];
+                          }}
+                          type="text"
+                          readOnly={isReadOnly}
+                          value={row.name}
+                          onChange={(e) => handleEnrolledNameChange(row._rowId, e.target.value)}
+                          onKeyDown={(e) => handleInputKeyDown(e, row._rowId, false)}
+                          placeholder="SURNAME FIRSTNAME"
+                          enterKeyHint="next"
+                          autoCapitalize="characters"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          aria-label={`Learner ${row.sn} name`}
+                          className={`flex-1 min-w-0 px-2 py-1.5 rounded-lg text-base sm:text-sm font-medium uppercase tracking-tight transition-all outline-none ${
+                            isBlankName
+                              ? 'bg-white dark:bg-[#09090b] text-red-700 dark:text-red-400 ring-1 ring-red-400 placeholder:text-red-300'
+                              : isReadOnly
+                              ? 'bg-transparent text-zinc-700 dark:text-zinc-300 cursor-default'
+                              : 'bg-transparent text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100/60 dark:hover:bg-zinc-800/50 focus:bg-white dark:focus:bg-[#09090b] focus:ring-1 focus:ring-zinc-400 dark:focus:ring-zinc-600'
+                          }`}
+                        />
+                        {row._rawData?.rolloverStatus === 'repeated' && (
+                          <span
+                            title={
+                              row._rawData?.repeatedFromYear
+                                ? `Retained from ${row._rawData.repeatedFromYear}`
+                                : 'Repeated learner'
+                            }
+                            className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                          >
+                            Repeated
+                          </span>
+                        )}
+                      </div>
                       {isBlankName && (
                         <div className="px-2 pb-1 text-[11px] font-medium text-red-600 dark:text-red-400">
                           Enter name or remove row
@@ -1868,6 +1936,18 @@ const Roster = ({ students = [], metadata = {}, onSave, isReadOnly = false, read
             </div>
           </div>
         </div>
+      )}
+      {/* Move / Late-Promote Learners Modal (Headteacher Class Workspace) */}
+      {canMoveLearners && typeof onMoveLearners === 'function' && (
+        <MoveLearnersModal
+          isOpen={moveModalOpen}
+          onClose={() => setMoveModalOpen(false)}
+          students={students}
+          sourceClassLevel={metadata?.classLevel || metadata?.className || ''}
+          availableClasses={availableTransferClasses}
+          viewingTerm={viewingTerm || 'Term 1'}
+          onConfirmTransfer={onMoveLearners}
+        />
       )}
     </div>
   );

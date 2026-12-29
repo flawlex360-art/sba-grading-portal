@@ -73,6 +73,7 @@ import {
   REPORT_PRINT_MODES,
   normalizeReportPrintMode,
   saveStudentReportTransaction,
+  saveBatchStudentPromotionsTransaction,
   saveParentContactsTransaction,
   cleanupExpiredParentReportsInDoc,
   publishParentReportsInDoc,
@@ -1744,6 +1745,43 @@ export default function App() {
     }
   };
 
+  const handleBatchSavePromotions = async (promotedToBySn) => {
+    if (isSubjectTeacherMode) return false;
+    if (isTermLocked(institutionRef.current, activeTermRef.current)) {
+      toast.error(`${activeTermRef.current} is locked by the Headteacher. Unlock the term to edit promotion decisions.`);
+      return false;
+    }
+    const targetDocId = activeSchoolDocId || currentUser?.uid;
+    if (!currentUser || !targetDocId || !promotedToBySn) return false;
+
+    try {
+      const nextStudents = await saveBatchStudentPromotionsTransaction({
+        db,
+        targetDocId,
+        termKey: activeTerm,
+        promotedToBySn,
+        fallbackStudents: studentsRef.current || [],
+      });
+      if (nextStudents) {
+        studentsRef.current = nextStudents;
+        setStudents(nextStudents);
+        setTermData((prev) => ({
+          ...prev,
+          [activeTerm]: {
+            ...(prev[activeTerm] || {}),
+            students: nextStudents,
+          },
+        }));
+      }
+      toast.success('Promotion decisions saved for all learners');
+      return true;
+    } catch (e) {
+      console.error('Batch promotion save error:', e);
+      toast.error('Failed to save promotion decisions.');
+      return false;
+    }
+  };
+
   const handleSaveDropLists = async (newDropLists) => {
     if (isSubjectTeacherMode) return;
     setDropLists(newDropLists);
@@ -2646,6 +2684,7 @@ if (userProfile?.isSeniorSuperUser) {
             computedResults={computedResults}
             dropLists={dropLists}
             onSave={handleSaveStudentReport}
+            onBatchSavePromotions={handleBatchSavePromotions}
             onPrintAll={handlePrintAll}
             onPrintSingle={handlePrintSingle}
             teacherSubjects={teacherSubjects}

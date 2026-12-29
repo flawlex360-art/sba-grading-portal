@@ -22,6 +22,7 @@ import {
 } from '../constants/curriculum.js';
 import { DEFAULT_MNOTIFY_SENDER_ID, normalizeSmsSenderId } from './mnotifyHelpers.js';
 import { normalizeDateOfBirth, normalizeStudentName } from './rosterHelpers.js';
+import { planLearnerTransferBetweenClasses } from './learnerTransferHelpers.js';
 import {
   buildParentReportSnapshot,
   buildParentReportUrl,
@@ -858,6 +859,170 @@ export async function saveStudentReportTransaction({
   });
 
   return nextStudents;
+}
+
+/**
+ * Atomically batch-updates Term 3 `promotedTo` decisions for all learners in a single class
+ * inside one Firestore transaction without disturbing grades, attendance, conduct, or remarks.
+ * @param {object} params
+ * @returns {Promise<Array<object>|null>}
+ */
+export async function saveBatchStudentPromotionsTransaction({
+  db,
+  targetDocId,
+  termKey = 'Term 3',
+  promotedToBySn = {},
+  fallbackStudents = [],
+}) {
+  if (!db || !targetDocId || !termKey || !promotedToBySn || typeof promotedToBySn !== 'object') {
+    return null;
+  }
+
+  const schoolRef = doc(db, 'schools', targetDocId);
+  let nextStudents = null;
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(schoolRef);
+    const sData = snap.exists() ? snap.data() : {};
+    const serverStudents = Array.isArray(sData?.terms?.[termKey]?.students)
+      ? sData.terms[termKey].students
+      : fallbackStudents;
+
+    nextStudents = serverStudents.map((stu) => {
+      const hasNum = Object.prototype.hasOwnProperty.call(promotedToBySn, stu.sn);
+      const hasStr = Object.prototype.hasOwnProperty.call(promotedToBySn, String(stu.sn));
+      if (!hasNum && !hasStr) return stu;
+      const rawVal = hasNum ? promotedToBySn[stu.sn] : promotedToBySn[String(stu.sn)];
+      return {
+        ...stu,
+        promotedTo: String(rawVal ?? '').trim(),
+      };
+    });
+
+    if (snap.exists()) {
+      tx.update(schoolRef, new FieldPath('terms', termKey, 'students'), nextStudents);
+    } else {
+      tx.set(schoolRef, { terms: { [termKey]: { students: nextStudents } } }, { merge: true });
+    }
+  });
+
+  return nextStudents;
+}
+
+/**
+ * Atomically transfers (or late-promotes) one or more learners between two class documents
+ * (`schools/{sourceUid}` -> `schools/{destUid}`) within a single Firestore transaction.
+ * Safely re-sorts both rosters A-Z, remaps all existing grades in both classes via snMap,
+ * increments `rosterVersion` on both classes, and clears `rolloverStatus` on arrival.
+ * @param {object} params
+ * @returns {Promise<object>}
+ */
+export async function executeAtomicLearnerTransfer({
+  db,
+  sourceUid,
+  destUid,
+  destClassSeed = null,
+  termKey = 'Term 1',
+  selectedSns = [],
+  sourceClassLevel = '',
+  destClassLevel = '',
+  carryOverGrades = false,
+}) {
+  if (!db || !sourceUid || !destUid) {
+    throw new Error('Missing source or destination class reference.');
+  }
+  if (sourceUid === destUid) {
+    throw new Error('Source and destination classes must be different.');
+  }
+
+  const sourceRef = doc(db, 'schools', sourceUid);
+  const destRef = doc(db, 'schools', destUid);
+  const nowIso = new Date().toISOString();
+  let committedPlan = null;
+  let seededDestDoc = null;
+
+  await runTransaction(db, async (tx) => {
+    const [sourceSnap, destSnap] = await Promise.all([tx.get(sourceRef), tx.get(destRef)]);
+
+    if (!sourceSnap.exists()) {
+      throw new Error('Source class data could not be found.');
+    }
+
+    const sourceData = sourceSnap.data() || {};
+    const destExists = destSnap.exists();
+    const destData = destExists ? destSnap.data() || {} : (destClassSeed || {});
+
+    const sourceTermBucket = sourceData.terms?.[termKey] || {
+      students: Array.isArray(sourceData.students) ? sourceData.students : [],
+      grades: sourceData.grades && typeof sourceData.grades === 'object' ? sourceData.grades : {},
+      rosterVersion: 0,
+    };
+    const destTermBucket = destData.terms?.[termKey] || {
+      students: [],
+      grades: {},
+      rosterVersion: 0,
+    };
+
+    const plan = planLearnerTransferBetweenClasses({
+      sourceTermBucket,
+      destTermBucket,
+      selectedSns,
+      sourceClassLevel: sourceClassLevel || sourceData.metadata?.classLevel || '',
+      destClassLevel: destClassLevel || destData.metadata?.classLevel || '',
+      carryOverGrades,
+      nowIso,
+    });
+
+    if (plan.error) {
+      throw new Error(plan.error);
+    }
+
+    committedPlan = plan;
+
+    tx.update(
+      sourceRef,
+      new FieldPath('terms', termKey, 'students'),
+      plan.nextSourceStudents,
+      new FieldPath('terms', termKey, 'grades'),
+      plan.nextSourceGrades,
+      new FieldPath('terms', termKey, 'rosterVersion'),
+      plan.nextSourceRosterVersion
+    );
+
+    if (destExists) {
+      tx.update(
+        destRef,
+        new FieldPath('terms', termKey, 'students'),
+        plan.nextDestStudents,
+        new FieldPath('terms', termKey, 'grades'),
+        plan.nextDestGrades,
+        new FieldPath('terms', termKey, 'rosterVersion'),
+        plan.nextDestRosterVersion
+      );
+    } else {
+      seededDestDoc = {
+        ...(destClassSeed || {}),
+        activeTerm: destClassSeed?.activeTerm || termKey,
+        terms: {
+          'Term 1': { students: [], grades: {}, rosterVersion: 0 },
+          'Term 2': { students: [], grades: {}, rosterVersion: 0 },
+          'Term 3': { students: [], grades: {}, rosterVersion: 0 },
+          ...(destClassSeed?.terms || {}),
+          [termKey]: {
+            students: plan.nextDestStudents,
+            grades: plan.nextDestGrades,
+            rosterVersion: plan.nextDestRosterVersion,
+          },
+        },
+      };
+      tx.set(destRef, seededDestDoc);
+    }
+  });
+
+  return {
+    ...committedPlan,
+    seededDestDoc,
+  };
 }
 
 /**

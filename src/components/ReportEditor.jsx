@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen, Download, Share2, X, ShieldCheck } from 'lucide-react';
+import { Save, Printer, User, Search, ChevronRight, FileCheck, Check, FileText, BookOpen, Download, Share2, X, ShieldCheck, ClipboardCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ReportCard from './ReportCard';
 import ReportPaperPreview from './ReportPaperPreview';
+import Term3PromotionSheetModal from './Term3PromotionSheetModal';
 import { computeCumulativePromotion, resolveEffectiveParentAdvisory } from '../utils/calculations';
+import { DEFAULT_PROMOTION_POLICY, buildTerm3PromotionOptions } from '../constants/promotionMap';
 import {
   generateReportCardsPdf,
   buildReportPdfSummary,
@@ -50,6 +52,7 @@ export default function ReportEditor({
   computedResults, 
   dropLists, 
   onSave, 
+  onBatchSavePromotions = null,
   onPrintAll, 
   onPrintSingle, 
   teacherSubjects, 
@@ -66,6 +69,7 @@ export default function ReportEditor({
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [printPageMode, setPrintPageMode] = useState(loadSavedPrintMode);
+  const [promoSheetOpen, setPromoSheetOpen] = useState(false);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfScope, setPdfScope] = useState('all'); // 'all' | 'single'
   const [pdfPageMode, setPdfPageMode] = useState(loadSavedPrintMode);
@@ -123,12 +127,13 @@ export default function ReportEditor({
     }
     const list = computeCumulativePromotion(termData, students, activeSubjects, subMap, metadata.classLevel, {
       level: schoolLevel,
+      policy: institution?.promotionPolicy || DEFAULT_PROMOTION_POLICY,
     });
     return list.reduce((acc, item) => {
       acc[item.sn] = item;
       return acc;
     }, {});
-  }, [termData, students, teacherSubjects, metadata.classLevel, viewingTerm, schoolLevel]);
+  }, [termData, students, teacherSubjects, metadata.classLevel, viewingTerm, schoolLevel, institution?.promotionPolicy]);
 
   // Set first student as default if none selected or if students list changed to another class/term
   useEffect(() => {
@@ -415,10 +420,30 @@ export default function ReportEditor({
     isKgMode ? KG_REMARKS : DEFAULT_REMARKS,
     dropLists?.remark
   );
-  const effectiveClassOptions =
-    Array.isArray(dropLists?.classes) && dropLists.classes.length > 0
-      ? dropLists.classes
-      : (isKgMode ? KG_CLASSES_DROPLIST : ["BS. 1", "BS. 2", "BS. 3", "BS. 4", "BS. 5", "BS. 6", "BS. 7", "BS. 8", "BS. 9"]);
+  const effectiveClassOptions = useMemo(
+    () =>
+      buildTerm3PromotionOptions(
+        metadata?.classLevel,
+        Array.isArray(dropLists?.classes) && dropLists.classes.length > 0
+          ? dropLists.classes
+          : isKgMode
+            ? KG_CLASSES_DROPLIST
+            : ['BS. 1', 'BS. 2', 'BS. 3', 'BS. 4', 'BS. 5', 'BS. 6', 'BS. 7', 'BS. 8', 'BS. 9'],
+        isKgMode
+      ),
+    [metadata?.classLevel, dropLists?.classes, isKgMode]
+  );
+
+  const handleBatchPromotionsConfirm = async (promotedToBySn) => {
+    if (typeof onBatchSavePromotions !== 'function') return false;
+    const ok = await onBatchSavePromotions(promotedToBySn);
+    if (ok !== false && selectedStudent && Object.prototype.hasOwnProperty.call(promotedToBySn, selectedStudent.sn)) {
+      const nextVal = promotedToBySn[selectedStudent.sn];
+      setPromotedTo(nextVal);
+      setSelectedStudent((prev) => (prev ? { ...prev, promotedTo: nextVal } : prev));
+    }
+    return ok;
+  };
 
   const handleToggleSocialHabit = (habitId, code) => {
     const nextHabits = { ...socialHabits };
@@ -492,6 +517,17 @@ export default function ReportEditor({
               </button>
             </div>
 
+            {viewingTerm === 'Term 3' && !isReadOnly && typeof onBatchSavePromotions === 'function' && students.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPromoSheetOpen(true)}
+                className="bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800 rounded-lg px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+                title="Review all learners and mark any repeats on one screen"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                Promotion Sheet
+              </button>
+            )}
             <button
               type="button"
               onClick={handleOpenPdfModal}
@@ -630,13 +666,13 @@ export default function ReportEditor({
                           </label>
                           {promotionMap[selectedStudent?.sn] && (isKgMode || promotionMap[selectedStudent?.sn].annualScore !== null) && (
                             <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                              promotionMap[selectedStudent?.sn].passed 
+                              (isKgMode ? promotionMap[selectedStudent?.sn].passed : promotionMap[selectedStudent?.sn].meetsPassMark !== false)
                                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' 
                                 : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
                             }`}>
                               {isKgMode
                                 ? (promotionMap[selectedStudent?.sn].readinessStatus || 'Ready to Transition')
-                                : `Auto: ${promotionMap[selectedStudent?.sn].annualScore}%${promotionMap[selectedStudent?.sn].weightLabel ? ` (${promotionMap[selectedStudent?.sn].weightLabel})` : ''}`}
+                                : `Avg: ${promotionMap[selectedStudent?.sn].annualScore}%${promotionMap[selectedStudent?.sn].weightLabel ? ` (${promotionMap[selectedStudent?.sn].weightLabel})` : ''}`}
                             </span>
                           )}
                         </div>
@@ -1140,6 +1176,18 @@ export default function ReportEditor({
           </div>
         );
       })()}
+      {/* Term 3 One-Screen Promotion Sheet Modal */}
+      {viewingTerm === 'Term 3' && !isReadOnly && typeof onBatchSavePromotions === 'function' && (
+        <Term3PromotionSheetModal
+          isOpen={promoSheetOpen}
+          onClose={() => setPromoSheetOpen(false)}
+          students={students}
+          promotionMap={promotionMap}
+          classLevel={metadata?.classLevel || ''}
+          isKgMode={isKgMode}
+          onSaveBatchPromotions={handleBatchPromotionsConfirm}
+        />
+      )}
     </div>
   );
 }

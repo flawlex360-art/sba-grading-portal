@@ -57,12 +57,15 @@ import {
   buildClassTermMetadata,
   buildTeacherSubjectInfo,
   deleteParentReportsInDoc,
+  executeAtomicLearnerTransfer,
   isPlaceholderTeacherName,
   normalizeGatewayConfig,
   normalizeReportPrintMode,
   publishParentReportsInDoc,
   recordInstitutionSmsUsageTransaction,
   resolveHeadTeacherName,
+  resolveSchoolLevel,
+  saveBatchStudentPromotionsTransaction,
   saveParentContactsTransaction,
   saveStudentReportTransaction,
 } from '../utils/schoolDataHandlers';
@@ -381,6 +384,118 @@ export default function AdminClassWorkspace({
     }));
   };
 
+  const availableTransferClasses = useMemo(
+    () => (Array.isArray(allClasses) ? allClasses.filter((c) => c?.uid && c.uid !== classUid) : []),
+    [allClasses, classUid]
+  );
+
+  // 2b. Atomic Inter-Class Learner Transfer / Late Promotion
+  const handleMoveLearners = async ({ selectedSns, targetClass, carryOverGrades }) => {
+    if (!classUid || !targetClass?.uid || !Array.isArray(selectedSns) || selectedSns.length === 0) {
+      return false;
+    }
+    try {
+      await ensureSchoolDocExists();
+
+      // Prepare clean fallback seed in case destination teacher has never logged in yet
+      const destLevel = resolveSchoolLevel(targetClass.assignedClass, targetClass.level);
+      const destIsKg = destLevel === SCHOOL_LEVELS.KG;
+      const destMeta = buildClassTermMetadata({
+        classData: targetClass.schoolData || null,
+        selectedTeacher: targetClass,
+        institution,
+        selectedTerm,
+      });
+      const destClassSeed = {
+        institutionId: institution?.id || '',
+        metadata: {
+          ...destMeta,
+          term: termKeyToMetadataWord(normalizeTermKey(activeSchoolTerm)),
+          level: destLevel,
+        },
+        students: [],
+        grades: {},
+        activeTerm: normalizeTermKey(activeSchoolTerm),
+        terms: {
+          'Term 1': { grades: {}, students: [], rosterVersion: 0 },
+          'Term 2': { grades: {}, students: [], rosterVersion: 0 },
+          'Term 3': { grades: {}, students: [], rosterVersion: 0 },
+        },
+        dropLists: {
+          conduct: destIsKg ? [...KG_CONDUCT] : [...DEFAULT_CONDUCT],
+          interest: destIsKg ? [...KG_INTEREST] : [...DEFAULT_INTEREST],
+          remarks: destIsKg ? [...KG_REMARKS] : [...DEFAULT_REMARKS],
+          classes: destIsKg
+            ? [...KG_CLASSES_DROPLIST]
+            : destLevel === SCHOOL_LEVELS.PRIMARY
+              ? ['BS. 1', 'BS. 2', 'BS. 3', 'BS. 4', 'BS. 5', 'BS. 6']
+              : ['BS. 7', 'BS. 8', 'BS. 9'],
+        },
+      };
+
+      const result = await executeAtomicLearnerTransfer({
+        db,
+        sourceUid: classUid,
+        destUid: targetClass.uid,
+        destClassSeed,
+        termKey: selectedTerm,
+        selectedSns,
+        sourceClassLevel: mergedMetadata.classLevel || selectedClass?.assignedClass || '',
+        destClassLevel: targetClass.assignedClass || '',
+        carryOverGrades: Boolean(carryOverGrades),
+      });
+
+      rosterVersionRef.current = result.nextSourceRosterVersion;
+      currentStudentsRef.current = result.nextSourceStudents;
+
+      // Immediately update BOTH source and destination classes in local Headteacher portal state
+      patchLocalSchoolData((prev) => ({
+        ...(prev || {}),
+        terms: {
+          ...(prev?.terms || {}),
+          [selectedTerm]: {
+            ...(prev?.terms?.[selectedTerm] || {}),
+            students: result.nextSourceStudents,
+            grades: result.nextSourceGrades,
+            rosterVersion: result.nextSourceRosterVersion,
+          },
+        },
+      }));
+
+      if (typeof onClassDataLocalPatch === 'function') {
+        onClassDataLocalPatch(targetClass.uid, (prevDest) => {
+          if (!prevDest && result.seededDestDoc) {
+            return result.seededDestDoc;
+          }
+          return {
+            ...(prevDest || destClassSeed),
+            terms: {
+              ...(prevDest?.terms || destClassSeed.terms),
+              [selectedTerm]: {
+                ...(prevDest?.terms?.[selectedTerm] || {}),
+                students: result.nextDestStudents,
+                grades: result.nextDestGrades,
+                rosterVersion: result.nextDestRosterVersion,
+              },
+            },
+          };
+        });
+      }
+
+      const label = result.movedCount === 1 ? '1 learner' : `${result.movedCount} learners`;
+      const dedupNote =
+        result.deduplicatedNames?.length > 0
+          ? ` (${result.deduplicatedNames.length} already in ${targetClass.assignedClass} merged cleanly)`
+          : '';
+      toast.success(`Moved ${label} to ${targetClass.assignedClass}${dedupNote}`);
+      return true;
+    } catch (err) {
+      console.error('Atomic learner transfer failed:', err);
+      toast.error(err?.message || 'Failed to move learners. Please try again.');
+      return false;
+    }
+  };
+
   // 3. Gradebook / KG single & multi-subject save (atomic transaction with rosterVersion guard)
   const commitSubjectGradesBatch = async (subjectGradesMap = {}) => {
     const entries = Object.entries(subjectGradesMap || {});
@@ -496,6 +611,39 @@ export default function AdminClassWorkspace({
     } catch (err) {
       console.error('Headteacher report card save error:', err);
       toast.error('Failed to save report card changes.');
+    }
+  };
+
+  // 4b. Term 3 Batch Promotion Sheet save
+  const handleBatchSavePromotions = async (promotedToBySn) => {
+    if (!classUid || !promotedToBySn) return false;
+    try {
+      const nextStudents = await saveBatchStudentPromotionsTransaction({
+        db,
+        targetDocId: classUid,
+        termKey: selectedTerm,
+        promotedToBySn,
+        fallbackStudents: currentStudentsRef.current,
+      });
+      if (nextStudents) {
+        currentStudentsRef.current = nextStudents;
+        patchLocalSchoolData((prev) => ({
+          ...(prev || {}),
+          terms: {
+            ...(prev?.terms || {}),
+            [selectedTerm]: {
+              ...(prev?.terms?.[selectedTerm] || {}),
+              students: nextStudents,
+            },
+          },
+        }));
+      }
+      toast.success('Promotion decisions saved for all learners');
+      return true;
+    } catch (err) {
+      console.error('Headteacher batch promotion save error:', err);
+      toast.error('Failed to save promotion decisions.');
+      return false;
     }
   };
 
@@ -730,6 +878,10 @@ export default function AdminClassWorkspace({
             metadata={mergedMetadata}
             onSave={handleSaveRoster}
             isReadOnly={false}
+            canMoveLearners={availableTransferClasses.length > 0}
+            availableTransferClasses={availableTransferClasses}
+            onMoveLearners={handleMoveLearners}
+            viewingTerm={selectedTerm}
           />
         )}
 
@@ -818,6 +970,7 @@ export default function AdminClassWorkspace({
             dropLists={defaultDropLists}
             institution={institution}
             onSave={handleSaveStudentReport}
+            onBatchSavePromotions={handleBatchSavePromotions}
             onPrintAll={(mode = REPORT_PRINT_MODES.BOTH, promoMap = {}) => {
               if (typeof setPrintData !== 'function' || typeof setPrintAll !== 'function') return;
               setPrintData({

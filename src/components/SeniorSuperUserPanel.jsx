@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, addDoc, writeBatch, query, where } from 'firebase/firestore';
 import { db, createTeacherUser, deleteTeacherAccount } from '../utils/firebase';
 import { Building2, Plus, LogOut, CheckCircle, AlertCircle, Edit, Trash2, Database, ChevronDown, ChevronUp, Key, X, Save, Archive, MessageSquare, Upload, GraduationCap, Lock, Loader2, Download } from 'lucide-react';
@@ -32,6 +32,7 @@ import {
 import {
   buildTeacherSubjectInfo,
   applyDefaultTermSettings,
+  compareClassNames,
   isPlaceholderTeacherName,
   resolveSyncedTeacherName,
   DEFAULT_TERM_DATE,
@@ -39,6 +40,8 @@ import {
   DEFAULT_TIMES_OPEN,
 } from '../utils/schoolDataHandlers';
 import { computeCumulativePromotion } from '../utils/calculations';
+import { DEFAULT_PROMOTION_POLICY, PROMOTION_POLICIES } from '../constants/promotionMap';
+import { useAndroidBackButton } from '../utils/mobileUxHelpers';
 import { isBeceMockEnabledForInstitution } from '../utils/beceMockEngine';
 import { isParentReportExpired, PARENT_REPORTS_COLLECTION } from '../utils/parentReportHelpers';
 import {
@@ -860,19 +863,156 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
     }
   };
 
+  const rolloverLoadSeqRef = useRef(0);
+
+  useAndroidBackButton(Boolean(pendingTermSwitch), () => {
+    if (!switchingTerm) setPendingTermSwitch(null);
+  });
+  useAndroidBackButton(Boolean(pendingYearRollover), () => {
+    if (!rollingOverYear) setPendingYearRollover(null);
+  });
+
+  const loadSchoolRolloverClassRecords = async (inst) => {
+    const freshInstSnap = await getDoc(doc(db, "institutions", inst.id));
+    const freshInst = freshInstSnap.exists() ? { id: freshInstSnap.id, ...freshInstSnap.data() } : inst;
+    const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", inst.id));
+    const snapTeachers = await getDocs(qTeachers);
+
+    const eligibleTeachers = snapTeachers.docs
+      .map((tDoc) => ({ uid: tDoc.id, ...tDoc.data() }))
+      .filter(
+        (tData) =>
+          !tData.isAdmin &&
+          !tData.isSeniorSuperUser &&
+          tData.role !== 'subject_teacher' &&
+          tData.role !== 'bece_mock_coordinator' &&
+          tData.portalType !== 'bece_mock' &&
+          tData.assignedClass !== 'Subject Teacher'
+      );
+
+    const loaded = await Promise.all(
+      eligibleTeachers.map(async (tData) => {
+        const sSnap = await getDoc(doc(db, "schools", tData.uid));
+        if (!sSnap.exists()) return null;
+        const sData = sSnap.data();
+        const assignedClass = tData.assignedClass || sData.metadata?.classLevel || '';
+        const { level, subjectMap, subjectsList } = buildTeacherSubjectInfo(tData, sData.metadata, freshInst);
+        return {
+          uid: tData.uid,
+          assignedClass,
+          level,
+          subjectMap,
+          subjectsList,
+          teacherName: resolveSyncedTeacherName(tData.name, sData.metadata?.teacherName),
+          schoolData: sData,
+        };
+      })
+    );
+
+    const rawClassRecords = loaded
+      .filter(Boolean)
+      .sort((a, b) => compareClassNames(a.assignedClass, b.assignedClass));
+
+    return { freshInst, rawClassRecords };
+  };
+
   const openEndOfYearRolloverModal = (inst) => {
+    const reqId = rolloverLoadSeqRef.current + 1;
+    rolloverLoadSeqRef.current = reqId;
+    const initialPolicy = inst.promotionPolicy || DEFAULT_PROMOTION_POLICY;
+
     setPendingYearRollover({
       inst,
       nextAcademicYear: computeNextAcademicYear(inst.academicYear || "2026/2027"),
       promoteLearners: true,
+      policy: initialPolicy,
+      threshold: 50,
+      customDestinationByUid: {},
+      rawClassRecords: [],
+      previewLoading: true,
+      previewError: '',
       confirmText: '',
       acknowledgeNonTerm3: inst.activeTerm === 'Term 3',
     });
+
+    loadSchoolRolloverClassRecords(inst)
+      .then(({ rawClassRecords }) => {
+        if (rolloverLoadSeqRef.current !== reqId) return;
+        setPendingYearRollover((prev) =>
+          prev && prev.inst.id === inst.id
+            ? { ...prev, rawClassRecords, previewLoading: false, previewError: '' }
+            : prev
+        );
+      })
+      .catch((err) => {
+        if (rolloverLoadSeqRef.current !== reqId) return;
+        console.error('Pre-rollover preview load error:', err);
+        setPendingYearRollover((prev) =>
+          prev && prev.inst.id === inst.id
+            ? {
+                ...prev,
+                previewLoading: false,
+                previewError: 'Could not load class preview. Check your connection and reopen.',
+              }
+            : prev
+        );
+      });
   };
+
+  // Live in-memory Pre-Rollover Preview (0 extra Firestore reads when toggling policy, cutoff, or stream overrides)
+  const rolloverPreviewPlan = useMemo(() => {
+    if (!pendingYearRollover || pendingYearRollover.previewLoading) return null;
+    const { inst, promoteLearners, policy, threshold, customDestinationByUid, rawClassRecords } =
+      pendingYearRollover;
+    if (!Array.isArray(rawClassRecords) || rawClassRecords.length === 0) return null;
+
+    const classEntries = rawClassRecords.map((rec) => {
+      const t3Students = Array.isArray(rec.schoolData?.terms?.['Term 3']?.students)
+        ? rec.schoolData.terms['Term 3'].students
+        : [];
+      const promoList = computeCumulativePromotion(
+        rec.schoolData?.terms || {},
+        t3Students,
+        rec.subjectsList,
+        rec.subjectMap,
+        rec.assignedClass,
+        { level: rec.level, policy, threshold }
+      );
+      const promotionMap = promoList.reduce((acc, item) => {
+        acc[item.sn] = item;
+        return acc;
+      }, {});
+      return {
+        uid: rec.uid,
+        assignedClass: rec.assignedClass,
+        level: rec.level,
+        teacherName: rec.teacherName,
+        schoolData: rec.schoolData,
+        promotionMap,
+      };
+    });
+
+    return buildEndOfYearPromotionPlan({
+      classEntries,
+      promoteLearners,
+      policy,
+      academicYear: inst.academicYear || '2026/2027',
+      customDestinationByUid,
+    });
+  }, [pendingYearRollover]);
 
   const executeEndOfYearRollover = async () => {
     if (!pendingYearRollover || rollingOverYear) return;
-    const { inst, nextAcademicYear, promoteLearners, confirmText, acknowledgeNonTerm3 } = pendingYearRollover;
+    const {
+      inst,
+      nextAcademicYear,
+      promoteLearners,
+      policy = DEFAULT_PROMOTION_POLICY,
+      threshold = 50,
+      customDestinationByUid = {},
+      confirmText,
+      acknowledgeNonTerm3,
+    } = pendingYearRollover;
     const cleanNextYear = String(nextAcademicYear || '').trim();
     if (confirmText !== 'CONFIRM') {
       toast.error('Type CONFIRM in uppercase to proceed.');
@@ -891,55 +1031,49 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
     const toastId = toast.loading(`Archiving all terms and rolling over ${inst.schoolName} to ${cleanNextYear}...`);
     try {
       const academicYear = inst.academicYear || "2026/2027";
-      const freshInstSnap = await getDoc(doc(db, "institutions", inst.id));
-      const freshInst = freshInstSnap.exists() ? { id: freshInstSnap.id, ...freshInstSnap.data() } : inst;
 
       // 1. Archive ALL 3 terms safely before touching any live class data
       for (const tKey of TERM_KEYS) {
         await archiveTermData(inst.id, academicYear, tKey);
       }
 
-      // 2. Load all class docs and compute final Term 3 promotion recommendations
-      const qTeachers = query(collection(db, "teachers"), where("institutionId", "==", inst.id));
-      const snapTeachers = await getDocs(qTeachers);
+      // 2. Load fresh class docs and compute final Term 3 promotion recommendations
+      const { freshInst, rawClassRecords } = await loadSchoolRolloverClassRecords(inst);
 
-      const classEntries = [];
-      for (const tDoc of snapTeachers.docs) {
-        const tData = { uid: tDoc.id, ...tDoc.data() };
-        if (tData.isAdmin || tData.isSeniorSuperUser || tData.role === 'subject_teacher' || tData.role === 'bece_mock_coordinator' || tData.portalType === 'bece_mock' || tData.assignedClass === 'Subject Teacher') continue;
-        const sSnap = await getDoc(doc(db, "schools", tDoc.id));
-        if (!sSnap.exists()) continue;
-        const sData = sSnap.data();
-        const assignedClass = tData.assignedClass || sData.metadata?.classLevel || '';
-        const { level, subjectMap, subjectsList } = buildTeacherSubjectInfo(tData, sData.metadata, freshInst);
-        const t3Students = Array.isArray(sData.terms?.['Term 3']?.students) ? sData.terms['Term 3'].students : [];
+      const classEntries = rawClassRecords.map((rec) => {
+        const t3Students = Array.isArray(rec.schoolData?.terms?.['Term 3']?.students)
+          ? rec.schoolData.terms['Term 3'].students
+          : [];
         const promoList = computeCumulativePromotion(
-          sData.terms || {},
+          rec.schoolData?.terms || {},
           t3Students,
-          subjectsList,
-          subjectMap,
-          assignedClass,
-          { level }
+          rec.subjectsList,
+          rec.subjectMap,
+          rec.assignedClass,
+          { level: rec.level, policy, threshold }
         );
         const promotionMap = promoList.reduce((acc, item) => {
           acc[item.sn] = item;
           return acc;
         }, {});
 
-        classEntries.push({
-          uid: tDoc.id,
-          assignedClass,
-          level,
-          teacherName: tData.name || '',
-          schoolData: sData,
+        return {
+          uid: rec.uid,
+          assignedClass: rec.assignedClass,
+          level: rec.level,
+          teacherName: rec.teacherName,
+          schoolData: rec.schoolData,
           promotionMap,
-        });
-      }
+        };
+      });
 
-      // 3. Build school-wide promotion / clean-start rosters
+      // 3. Build school-wide promotion / clean-start rosters with policy & stream routing overrides
       const { nextRostersByUid, graduatedLearners, summary } = buildEndOfYearPromotionPlan({
         classEntries,
         promoteLearners,
+        policy,
+        academicYear,
+        customDestinationByUid,
       });
 
       // 4. Archive graduating (BS. 9 / Completed) and externally transitioning learners so zero records are lost
@@ -989,11 +1123,12 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
         return;
       }
 
-      // 6. Update institution to new academic year, reset to Term 1, and clear any previous term locks
+      // 6. Update institution to new academic year, reset to Term 1, clear term locks, and save policy preference
       await setDoc(doc(db, "institutions", inst.id), {
         activeTerm: "Term 1",
         academicYear: cleanNextYear,
         lockedTerms: {},
+        promotionPolicy: promoteLearners ? policy : (freshInst.promotionPolicy || DEFAULT_PROMOTION_POLICY),
       }, { merge: true });
 
       setPendingYearRollover(null);
@@ -1656,28 +1791,39 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
         </div>
       )}
 
-      {/* Safe End-of-Year Rollover & Auto-Promotion Modal */}
+      {/* Safe End-of-Year Rollover & Live Auto-Promotion Preview Modal */}
       {pendingYearRollover && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
           onClick={() => !rollingOverYear && setPendingYearRollover(null)}
         >
           <div
-            className="w-full max-w-lg bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-4 my-8"
+            className="w-full sm:max-w-2xl modal-max-h-tall overflow-y-auto bg-white dark:bg-zinc-900 rounded-t-2xl sm:rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start gap-3">
-              <div className="p-2 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
-                <Archive className="w-5 h-5" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+                  <Archive className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">
+                    End-of-Year Rollover — {pendingYearRollover.inst.schoolName}
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Current Year: <strong>{pendingYearRollover.inst.academicYear || '2026/2027'}</strong> · Active Term: <strong>{pendingYearRollover.inst.activeTerm || 'Term 1'}</strong>
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
-                  End-of-Year Rollover — {pendingYearRollover.inst.schoolName}
-                </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Current Year: <strong>{pendingYearRollover.inst.academicYear || '2026/2027'}</strong> · Active Term: <strong>{pendingYearRollover.inst.activeTerm || 'Term 1'}</strong>
-                </p>
-              </div>
+              <button
+                type="button"
+                disabled={rollingOverYear}
+                onClick={() => setPendingYearRollover(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                aria-label="Close rollover modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             {pendingYearRollover.inst.activeTerm !== 'Term 3' && (
@@ -1703,7 +1849,7 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
               </div>
             )}
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
                   New Academic Year
@@ -1719,38 +1865,93 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
                 />
               </div>
 
+              {/* Policy Picker: GES Wholesale (Default) vs Pass-Mark Cutoff vs Start Fresh */}
               <div className="space-y-2">
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                  Next Year Roster Setup
+                  Promotion Policy &amp; Next Year Roster Setup
                 </label>
+
                 <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-colors ${
-                  pendingYearRollover.promoteLearners
-                    ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20'
-                    : 'border-zinc-200 dark:border-zinc-800'
+                  pendingYearRollover.promoteLearners && pendingYearRollover.policy === PROMOTION_POLICIES.GES_WHOLESALE
+                    ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/25'
+                    : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
                 }`}>
                   <input
                     type="radio"
                     name="rolloverMode"
-                    checked={pendingYearRollover.promoteLearners}
+                    checked={pendingYearRollover.promoteLearners && pendingYearRollover.policy === PROMOTION_POLICIES.GES_WHOLESALE}
                     onChange={() =>
-                      setPendingYearRollover((prev) => (prev ? { ...prev, promoteLearners: true } : null))
+                      setPendingYearRollover((prev) =>
+                        prev ? { ...prev, promoteLearners: true, policy: PROMOTION_POLICIES.GES_WHOLESALE } : null
+                      )
                     }
                     className="mt-0.5 text-emerald-600"
                   />
                   <div>
-                    <div className="font-bold text-zinc-900 dark:text-white">
-                      Auto-Promote Learners to Next Classes (Recommended)
+                    <div className="font-bold text-zinc-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                      <span>GES Wholesale + Teacher Repeats Only</span>
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300">
+                        Recommended
+                      </span>
                     </div>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      Archives Term 1, Term 2 &amp; Term 3, promotes passing learners (e.g. KG 2 → BS. 1, BS. 7 → BS. 8), keeps repeating learners in their class, preserves parent phone numbers &amp; DOBs, and archives BS. 9 graduates.
+                      Promotes all learners to the next class (and graduates Basic 9), keeping ONLY learners explicitly marked Repeat on their Term 3 Report Card or Promotion Sheet. Repeated learners stay tagged so the Headteacher can promote them later anytime.
                     </p>
+                  </div>
+                </label>
+
+                <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-colors ${
+                  pendingYearRollover.promoteLearners && pendingYearRollover.policy === PROMOTION_POLICIES.THRESHOLD
+                    ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/25'
+                    : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                }`}>
+                  <input
+                    type="radio"
+                    name="rolloverMode"
+                    checked={pendingYearRollover.promoteLearners && pendingYearRollover.policy === PROMOTION_POLICIES.THRESHOLD}
+                    onChange={() =>
+                      setPendingYearRollover((prev) =>
+                        prev ? { ...prev, promoteLearners: true, policy: PROMOTION_POLICIES.THRESHOLD } : null
+                      )
+                    }
+                    className="mt-0.5 text-indigo-600"
+                  />
+                  <div className="flex-1">
+                    <div className="font-bold text-zinc-900 dark:text-white">
+                      Pass-Mark Cutoff + Teacher Overrides
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Retains learners whose cumulative annual average is below the cutoff (Basic 9 still graduates to BECE) while honoring all manual teacher overrides.
+                    </p>
+                    {pendingYearRollover.promoteLearners && pendingYearRollover.policy === PROMOTION_POLICIES.THRESHOLD && (
+                      <div className="flex items-center gap-1.5 mt-2">
+                        <span className="text-[10px] font-bold uppercase text-zinc-500">Pass Mark:</span>
+                        {[50, 45, 40].map((cutoff) => (
+                          <button
+                            key={cutoff}
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setPendingYearRollover((prev) => (prev ? { ...prev, threshold: cutoff } : null));
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors ${
+                              pendingYearRollover.threshold === cutoff
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700'
+                            }`}
+                          >
+                            {cutoff}%
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </label>
 
                 <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-colors ${
                   !pendingYearRollover.promoteLearners
                     ? 'border-zinc-400 bg-zinc-50 dark:bg-zinc-950/60'
-                    : 'border-zinc-200 dark:border-zinc-800'
+                    : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
                 }`}>
                   <input
                     type="radio"
@@ -1771,6 +1972,157 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
                   </div>
                 </label>
               </div>
+
+              {/* Live Pre-Rollover Routing Preview */}
+              {pendingYearRollover.promoteLearners && (
+                <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/50 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                      Live Pre-Rollover Preview
+                    </span>
+                    {rolloverPreviewPlan && (
+                      <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold tabular-nums">
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
+                          Promoting: {rolloverPreviewPlan.summary.promotedCount}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                          Repeating: {rolloverPreviewPlan.summary.repeatedCount}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
+                          Graduating / External: {rolloverPreviewPlan.summary.graduatedCount + rolloverPreviewPlan.summary.unmatchedTransitionCount}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {pendingYearRollover.previewLoading ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                      <Loader2 className="w-4 h-4 animate-spin text-violet-500" />
+                      <span>Calculating exact class-by-class promotion preview...</span>
+                    </div>
+                  ) : pendingYearRollover.previewError ? (
+                    <div className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                      {pendingYearRollover.previewError}
+                    </div>
+                  ) : !rolloverPreviewPlan || rolloverPreviewPlan.perClassPlan.length === 0 ? (
+                    <div className="text-xs text-zinc-500 italic py-2">
+                      No active class documents found for this institution yet.
+                    </div>
+                  ) : (
+                    <>
+                      {rolloverPreviewPlan.summary.duplicateDestinationWarnings > 0 && (
+                        <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            Duplicate destination class name detected. Please confirm or pick the exact target class teacher below before executing rollover.
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="max-h-56 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded-lg bg-white dark:bg-zinc-900">
+                        <table className="w-full text-[11px] text-left">
+                          <thead className="sticky top-0 bg-zinc-100 dark:bg-zinc-800/90 text-zinc-500 dark:text-zinc-400 uppercase font-bold">
+                            <tr>
+                              <th className="px-2.5 py-1.5">Current Class</th>
+                              <th className="px-2 py-1.5">Promotes Into (Target Teacher)</th>
+                              <th className="px-2.5 py-1.5 text-right">Breakdown</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                            {rolloverPreviewPlan.perClassPlan.map((row) => (
+                              <tr key={row.sourceUid} className="align-middle">
+                                <td className="px-2.5 py-2">
+                                  <div className="font-bold text-zinc-900 dark:text-zinc-100">
+                                    {row.sourceClass}{' '}
+                                    <span className="text-zinc-400 font-normal">({row.totalCount})</span>
+                                  </div>
+                                  <div className="text-[10px] text-zinc-400 truncate max-w-[140px]">
+                                    {row.sourceTeacherName || 'Class Teacher'}
+                                  </div>
+                                </td>
+                                <td className="px-2 py-2">
+                                  <select
+                                    value={
+                                      Object.prototype.hasOwnProperty.call(
+                                        pendingYearRollover.customDestinationByUid || {},
+                                        row.sourceUid
+                                      )
+                                        ? pendingYearRollover.customDestinationByUid[row.sourceUid]
+                                        : row.targetUid || ''
+                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setPendingYearRollover((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              customDestinationByUid: {
+                                                ...(prev.customDestinationByUid || {}),
+                                                [row.sourceUid]: val,
+                                              },
+                                            }
+                                          : null
+                                      );
+                                    }}
+                                    className={`w-full rounded-md px-2 py-1 text-[11px] font-semibold border outline-none bg-zinc-50 dark:bg-zinc-950 ${
+                                      row.duplicateTargetWarning
+                                        ? 'border-amber-400 text-amber-800 dark:text-amber-300'
+                                        : 'border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
+                                    }`}
+                                  >
+                                    <option value="">
+                                      {row.graduatedCount > 0 && row.promotedCount === 0
+                                        ? 'Completed / BECE (Archive)'
+                                        : 'Archive / External Next School'}
+                                    </option>
+                                    {(pendingYearRollover.rawClassRecords || [])
+                                      .filter((cls) => cls.uid !== row.sourceUid)
+                                      .map((cls) => (
+                                        <option key={cls.uid} value={cls.uid}>
+                                          {cls.assignedClass} — {cls.teacherName || 'Teacher'}
+                                        </option>
+                                      ))}
+                                  </select>
+                                </td>
+                                <td className="px-2.5 py-2 text-right whitespace-nowrap tabular-nums">
+                                  <div className="inline-flex flex-wrap justify-end gap-1">
+                                    {row.promotedCount > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold">
+                                        {row.promotedCount} Move
+                                      </span>
+                                    )}
+                                    {row.repeatedCount > 0 && (
+                                      <span
+                                        title={
+                                          row.repeatedNames?.length
+                                            ? `Repeating: ${row.repeatedNames.join(', ')}`
+                                            : 'Repeating'
+                                        }
+                                        className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-bold cursor-help"
+                                      >
+                                        {row.repeatedCount} Repeat
+                                      </span>
+                                    )}
+                                    {(row.graduatedCount + row.unmatchedCount) > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-bold">
+                                        {row.graduatedCount + row.unmatchedCount}{' '}
+                                        {row.graduatedCount > 0 ? 'BECE' : 'Archive'}
+                                      </span>
+                                    )}
+                                    {row.totalCount === 0 && (
+                                      <span className="text-zinc-400">Empty</span>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
@@ -1801,6 +2153,7 @@ export default function SeniorSuperUserPanel({ currentUser, onLogout, theme, tog
                 type="button"
                 disabled={
                   rollingOverYear ||
+                  (pendingYearRollover.promoteLearners && pendingYearRollover.previewLoading) ||
                   pendingYearRollover.confirmText !== 'CONFIRM' ||
                   !pendingYearRollover.nextAcademicYear.trim() ||
                   (pendingYearRollover.inst.activeTerm !== 'Term 3' && !pendingYearRollover.acknowledgeNonTerm3)

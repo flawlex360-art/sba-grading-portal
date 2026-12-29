@@ -71,6 +71,7 @@ import {
   normalizeReportPrintMode,
   normalizeGatewayConfig,
   saveStudentReportTransaction,
+  saveBatchStudentPromotionsTransaction,
   saveParentContactsTransaction,
   publishParentReportsInDoc,
   deleteParentReportsInDoc,
@@ -3808,6 +3809,40 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
     }
   };
 
+  const handleBatchSavePromotions = async (promotedToBySn) => {
+    if (!selectedTeacherId || !promotedToBySn) return false;
+    try {
+      const nextStudents = await saveBatchStudentPromotionsTransaction({
+        db,
+        targetDocId: selectedTeacherId,
+        termKey: selectedTerm,
+        promotedToBySn,
+        fallbackStudents: currentStudents,
+      });
+      if (nextStudents) {
+        setClassData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            terms: {
+              ...(prev.terms || {}),
+              [selectedTerm]: {
+                ...(prev.terms?.[selectedTerm] || {}),
+                students: nextStudents,
+              },
+            },
+          };
+        });
+      }
+      toast.success('Promotion decisions saved for all learners');
+      return true;
+    } catch (e) {
+      console.error('Admin batch promotion save error:', e);
+      toast.error('Failed to save promotion decisions.');
+      return false;
+    }
+  };
+
   const adminEmail = adminUser?.email || 'admin@school.com';
 
   return (
@@ -3835,6 +3870,7 @@ function AdminReportsTab({ teachers, setPrintAll, setPrintSingleStudent, setPrin
               dropLists={classData.dropLists}
               institution={institution}
               onSave={handleSaveStudentReport}
+              onBatchSavePromotions={handleBatchSavePromotions}
               onPrintAll={(mode = REPORT_PRINT_MODES.BOTH, promoMap = {}) => {
                 setPrintData({ 
                   students: currentStudents, 

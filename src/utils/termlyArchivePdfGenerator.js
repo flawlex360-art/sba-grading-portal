@@ -232,7 +232,7 @@ export function prepareTermlyArchiveModel({
         subjectLookupNames,
         subjectMap,
         metadata?.classLevel,
-        { level: schoolLevel }
+        { level: schoolLevel, policy: institution?.promotionPolicy }
       );
       promoList.forEach((p) => {
         if (p?.sn !== undefined && p.autoPromotedTo) {

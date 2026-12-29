@@ -1,5 +1,10 @@
 import { generateStudentId, normalizeStudentName, normalizeGender, normalizeDateOfBirth } from './rosterHelpers.js';
-import { resolveNextClass } from '../constants/promotionMap.js';
+import {
+  DEFAULT_PROMOTION_POLICY,
+  PROMOTION_POLICIES,
+  isFinalBeceClass,
+  resolveNextClass,
+} from '../constants/promotionMap.js';
 import { SCHOOL_LEVELS, resolveSchoolLevel } from '../constants/curriculum.js';
 
 export const TERM_KEYS = ['Term 1', 'Term 2', 'Term 3'];
@@ -203,8 +208,9 @@ export function findMatchingStudentAcrossTerm(targetStudent, historicalList = []
 /**
  * Strips term-specific evaluation fields (attendance, conduct, remarks, promotion, advisory, KG habits)
  * while preserving permanent learner identity & parent contact details for carryover to a new term or year.
+ * Optionally attaches clean rollover metadata (e.g. `rolloverStatus: 'repeated'` for retained learners).
  */
-export function createCleanCarryoverStudent(student, snOverride = null) {
+export function createCleanCarryoverStudent(student, snOverride = null, extraFields = null) {
   const cleanName = normalizeStudentName(student?.name);
   const cleanGender = normalizeGender(student?.gender);
   const cleanDob = normalizeDateOfBirth(student?.dateOfBirth || student?.dob || '');
@@ -229,6 +235,9 @@ export function createCleanCarryoverStudent(student, snOverride = null) {
   }
   if (student?.parentPhone && String(student.parentPhone).trim()) {
     carried.parentPhone = String(student.parentPhone).trim();
+  }
+  if (extraFields && typeof extraFields === 'object') {
+    Object.assign(carried, extraFields);
   }
   return carried;
 }
@@ -360,72 +369,99 @@ export function normalizeClassKey(className = '') {
 
 /**
  * Interprets a learner's final promotion decision for End-of-Year Rollover.
- * Respects manual teacher overrides in `student.promotedTo` first, then falls back to `autoPromo`.
- * Returns `{ action: 'promote' | 'repeat' | 'graduate', destinationClass: string }`.
+ *
+ * Rules:
+ * - Always respects explicit manual overrides in `student.promotedTo` first.
+ * - Under `ges_wholesale` (default): promotes every learner (and graduates BS. 9) unless
+ *   explicitly marked Repeat / Retain / Extended Readiness in `student.promotedTo`.
+ * - Under `threshold`: falls back to `autoPromo` cutoff (still graduating BS. 9 unless manually repeated).
+ * Returns `{ action: 'promote' | 'repeat' | 'graduate', destinationClass: string, isManualOverride: boolean }`.
  */
-export function resolveEndOfYearLearnerDestination(student, currentClassLevel, autoPromo = null) {
+export function resolveEndOfYearLearnerDestination(
+  student,
+  currentClassLevel,
+  autoPromo = null,
+  options = {}
+) {
+  const policy = options?.policy || DEFAULT_PROMOTION_POLICY;
   const manual = String(student?.promotedTo || '').trim();
-  const rawDecision = manual || String(autoPromo?.autoPromotedTo || '').trim();
-  const upper = rawDecision.toUpperCase();
-
-  // Explicit repeat / hold-back decision
-  if (/\b(REPEAT|RETAIN|EXTENDED\s+READINESS)\b/.test(upper)) {
-    return { action: 'repeat', destinationClass: currentClassLevel };
-  }
-
-  // Explicit graduation / BECE completion
-  if (/\b(COMPLETED|BECE|GRADUAT)\b/.test(upper)) {
-    return { action: 'graduate', destinationClass: 'Completed / BECE' };
-  }
-
-  // Check if rawDecision explicitly names a target class (e.g., "BS. 8", "Promoted to BS. 8", "KG 2")
-  const stripped = rawDecision.replace(/^promoted\s+to\s+/i, '').trim();
-  if (stripped && stripped.toLowerCase() !== 'the next class') {
-    const destKey = normalizeClassKey(stripped);
-    const curKey = normalizeClassKey(currentClassLevel);
-    if (destKey && destKey === curKey) {
-      return { action: 'repeat', destinationClass: currentClassLevel };
-    }
-    if (destKey) {
-      return { action: 'promote', destinationClass: stripped };
-    }
-  }
-
-  // Fallback to automatic progression if passed (or no decision recorded yet)
-  if (autoPromo && autoPromo.passed === false) {
-    return { action: 'repeat', destinationClass: currentClassLevel };
-  }
-
+  const isManualOverride = Boolean(manual);
+  const curKey = normalizeClassKey(currentClassLevel);
   const nextClass = resolveNextClass(currentClassLevel);
-  if (/completed|bece/i.test(nextClass)) {
-    return { action: 'graduate', destinationClass: 'Completed / BECE' };
+  const isBeceFinal = isFinalBeceClass(currentClassLevel) || /completed|bece/i.test(nextClass);
+
+  // 1. Check explicit manual override from Report Card / Term 3 Promotion Sheet first
+  if (manual) {
+    const upperManual = manual.toUpperCase();
+    if (/\b(REPEAT|RETAIN|EXTENDED\s+READINESS)\b/.test(upperManual)) {
+      return { action: 'repeat', destinationClass: currentClassLevel, isManualOverride: true };
+    }
+    if (/\b(COMPLETED|BECE|GRADUAT)\b/.test(upperManual)) {
+      return { action: 'graduate', destinationClass: 'Completed / BECE', isManualOverride: true };
+    }
+    const stripped = manual.replace(/^promoted\s+to\s+/i, '').trim();
+    if (stripped && stripped.toLowerCase() !== 'the next class') {
+      const destKey = normalizeClassKey(stripped);
+      if (destKey && destKey === curKey) {
+        return { action: 'repeat', destinationClass: currentClassLevel, isManualOverride: true };
+      }
+      if (destKey) {
+        return { action: 'promote', destinationClass: stripped, isManualOverride: true };
+      }
+    }
   }
-  return { action: 'promote', destinationClass: nextClass };
+
+  // 2. Final-year BECE class (BS. 9 / JHS 3) always completes unless explicitly marked Repeat above
+  if (isBeceFinal) {
+    return { action: 'graduate', destinationClass: 'Completed / BECE', isManualOverride: false };
+  }
+
+  // 3. Under GES Wholesale policy (default), everyone without an explicit Repeat mark advances
+  if (policy === PROMOTION_POLICIES.GES_WHOLESALE) {
+    return { action: 'promote', destinationClass: nextClass, isManualOverride: false };
+  }
+
+  // 4. Under strict pass-mark cutoff policy, check autoPromo recommendation
+  const autoDecision = String(autoPromo?.autoPromotedTo || '').trim();
+  if (/\b(REPEAT|RETAIN|EXTENDED\s+READINESS)\b/i.test(autoDecision) || autoPromo?.passed === false) {
+    return { action: 'repeat', destinationClass: currentClassLevel, isManualOverride: false };
+  }
+
+  return { action: 'promote', destinationClass: nextClass, isManualOverride: false };
 }
 
 /**
  * Builds the full school-wide End-of-Year Promotion plan across all classes in an institution.
- * - Routes promoted learners to the matching next class UID (e.g. BS. 7 -> BS. 8, BS. 7A -> BS. 8A or BS. 8).
- * - Keeps repeating learners in their current class UID.
- * - Collects graduating (BS. 9) or externally transitioning learners (e.g. BS. 6 in a Primary-only school)
- *   into `graduatedLearners` so zero learner records are ever lost.
- * - Deduplicates by `studentId` and sorts every destination class A–Z with clean `sn: 1..N`.
+ * - Supports GES Wholesale + Teacher Repeats Only (default) OR strict pass-mark threshold mode.
+ * - Supports explicit stream routing overrides via `customDestinationByUid[sourceUid] = targetUid`.
+ * - Tags retained learners with `{ rolloverStatus: 'repeated', repeatedFromYear }` so Headteachers
+ *   can immediately filter and late-promote them forward if needed in the new year.
+ * - Produces a rich `perClassPlan` preview table for confirmation before committing to Firestore.
  */
 export function buildEndOfYearPromotionPlan({
-  classEntries = [], // Array<{ uid, assignedClass, level, schoolData, promotionMap }>
+  classEntries = [], // Array<{ uid, assignedClass, level, teacherName, schoolData, promotionMap }>
   promoteLearners = true,
+  policy = DEFAULT_PROMOTION_POLICY,
+  academicYear = '',
+  customDestinationByUid = {},
 }) {
-  // Index available destination classes by normalized key (and stream-stripped base key fallback)
+  // Index available destination classes by normalized key (and detect duplicate class names!)
   const classUidByExactKey = new Map();
   const classUidByBaseKey = new Map();
+  const exactKeyCounts = new Map();
+  const entryByUid = new Map();
   const nextRostersByUid = {};
 
   classEntries.forEach((entry) => {
     if (!entry?.uid) return;
+    entryByUid.set(entry.uid, entry);
     nextRostersByUid[entry.uid] = [];
     const exactKey = normalizeClassKey(entry.assignedClass);
-    if (exactKey && !classUidByExactKey.has(exactKey)) {
-      classUidByExactKey.set(exactKey, entry.uid);
+    if (exactKey) {
+      exactKeyCounts.set(exactKey, (exactKeyCounts.get(exactKey) || 0) + 1);
+      if (!classUidByExactKey.has(exactKey)) {
+        classUidByExactKey.set(exactKey, entry.uid);
+      }
     }
     const baseKey = exactKey.replace(/[A-Z]+$/, '');
     if (baseKey && !classUidByBaseKey.has(baseKey)) {
@@ -434,15 +470,44 @@ export function buildEndOfYearPromotionPlan({
   });
 
   const graduatedLearners = [];
+  const perClassPlan = [];
   const summary = {
     promotedCount: 0,
     repeatedCount: 0,
     graduatedCount: 0,
     unmatchedTransitionCount: 0,
+    duplicateDestinationWarnings: 0,
   };
 
   if (!promoteLearners) {
-    return { nextRostersByUid, graduatedLearners, summary };
+    classEntries.forEach((entry) => {
+      const t3 = Array.isArray(entry.schoolData?.terms?.['Term 3']?.students)
+        ? entry.schoolData.terms['Term 3'].students
+        : [];
+      const fallback =
+        t3.length > 0
+          ? t3
+          : entry.schoolData?.terms?.['Term 2']?.students?.length
+            ? entry.schoolData.terms['Term 2'].students
+            : entry.schoolData?.terms?.['Term 1']?.students || [];
+      perClassPlan.push({
+        sourceUid: entry.uid,
+        sourceClass: entry.assignedClass || entry.schoolData?.metadata?.classLevel || 'Class',
+        sourceTeacherName: entry.teacherName || '',
+        totalCount: fallback.length,
+        promotedCount: 0,
+        repeatedCount: 0,
+        graduatedCount: 0,
+        unmatchedCount: 0,
+        defaultTargetUid: '',
+        targetUid: '',
+        targetClass: 'Empty (Start Fresh)',
+        targetTeacherName: '',
+        duplicateTargetWarning: false,
+        repeatedNames: [],
+      });
+    });
+    return { nextRostersByUid, graduatedLearners, summary, perClassPlan };
   }
 
   classEntries.forEach((entry) => {
@@ -462,13 +527,59 @@ export function buildEndOfYearPromotionPlan({
 
     const { students: stamped } = ensureStudentsHaveIds(sourceStudents);
     const classLevel = entry.assignedClass || entry.schoolData?.metadata?.classLevel || '';
+    const defaultNextClassName = resolveNextClass(classLevel);
+    const defaultNextExact = normalizeClassKey(defaultNextClassName);
+    const defaultNextBase = defaultNextExact.replace(/[A-Z]+$/, '');
+    const defaultAutoTargetUid =
+      !isFinalBeceClass(classLevel) && !/completed|bece/i.test(defaultNextClassName)
+        ? classUidByExactKey.get(defaultNextExact) || classUidByBaseKey.get(defaultNextBase) || ''
+        : '';
+    const overrideTargetUid =
+      customDestinationByUid && typeof customDestinationByUid[entry.uid] === 'string'
+        ? customDestinationByUid[entry.uid]
+        : null;
+    const effectiveDefaultDestUid =
+      overrideTargetUid !== null ? overrideTargetUid : defaultAutoTargetUid;
+
+    const duplicateTargetWarning = Boolean(
+      !overrideTargetUid &&
+      defaultAutoTargetUid &&
+      (exactKeyCounts.get(defaultNextExact) || 0) > 1
+    );
+    if (duplicateTargetWarning) {
+      summary.duplicateDestinationWarnings += 1;
+    }
+
+    const rowPlan = {
+      sourceUid: entry.uid,
+      sourceClass: classLevel,
+      sourceTeacherName: entry.teacherName || '',
+      totalCount: stamped.length,
+      promotedCount: 0,
+      repeatedCount: 0,
+      graduatedCount: 0,
+      unmatchedCount: 0,
+      defaultTargetUid: defaultAutoTargetUid,
+      targetUid: effectiveDefaultDestUid,
+      targetClass: effectiveDefaultDestUid
+        ? entryByUid.get(effectiveDefaultDestUid)?.assignedClass || defaultNextClassName
+        : isFinalBeceClass(classLevel)
+          ? 'Completed / BECE (Archive)'
+          : `${defaultNextClassName} (External Archive)`,
+      targetTeacherName: effectiveDefaultDestUid
+        ? entryByUid.get(effectiveDefaultDestUid)?.teacherName || ''
+        : '',
+      duplicateTargetWarning,
+      repeatedNames: [],
+    };
 
     stamped.forEach((stu) => {
       const autoPromo = entry.promotionMap?.[stu.sn] || null;
-      const decision = resolveEndOfYearLearnerDestination(stu, classLevel, autoPromo);
+      const decision = resolveEndOfYearLearnerDestination(stu, classLevel, autoPromo, { policy });
 
       if (decision.action === 'graduate') {
         summary.graduatedCount += 1;
+        rowPlan.graduatedCount += 1;
         graduatedLearners.push({
           ...createCleanCarryoverStudent(stu, graduatedLearners.length + 1),
           fromClass: classLevel,
@@ -480,21 +591,34 @@ export function buildEndOfYearPromotionPlan({
 
       if (decision.action === 'repeat') {
         summary.repeatedCount += 1;
-        nextRostersByUid[entry.uid].push(createCleanCarryoverStudent(stu, 0));
+        rowPlan.repeatedCount += 1;
+        rowPlan.repeatedNames.push(stu.name);
+        nextRostersByUid[entry.uid].push(
+          createCleanCarryoverStudent(stu, 0, {
+            rolloverStatus: 'repeated',
+            ...(academicYear ? { repeatedFromYear: String(academicYear).trim() } : {}),
+          })
+        );
         return;
       }
 
-      // Promoted: match target class in the institution
+      // Promoted: match explicit target override (unless learner manually targeted another specific class)
       const destExact = normalizeClassKey(decision.destinationClass);
       const destBase = destExact.replace(/[A-Z]+$/, '');
-      const destUid = classUidByExactKey.get(destExact) || classUidByBaseKey.get(destBase) || null;
+      const autoMatchedUid = classUidByExactKey.get(destExact) || classUidByBaseKey.get(destBase) || '';
+      const useClassOverride =
+        overrideTargetUid !== null &&
+        (!decision.isManualOverride || destExact === defaultNextExact);
+      const destUid = useClassOverride ? overrideTargetUid : autoMatchedUid;
 
       if (destUid && nextRostersByUid[destUid]) {
         summary.promotedCount += 1;
+        rowPlan.promotedCount += 1;
         nextRostersByUid[destUid].push(createCleanCarryoverStudent(stu, 0));
       } else {
         // E.g. Primary-only school where BS. 6 promotes to BS. 7 (no JHS class in this institution)
         summary.unmatchedTransitionCount += 1;
+        rowPlan.unmatchedCount += 1;
         graduatedLearners.push({
           ...createCleanCarryoverStudent(stu, graduatedLearners.length + 1),
           fromClass: classLevel,
@@ -503,6 +627,8 @@ export function buildEndOfYearPromotionPlan({
         });
       }
     });
+
+    perClassPlan.push(rowPlan);
   });
 
   // Deduplicate by studentId, sort A–Z, and assign fresh sequential S/N 1..N per class
@@ -518,7 +644,7 @@ export function buildEndOfYearPromotionPlan({
     nextRostersByUid[uid] = deduped.map((s, idx) => ({ ...s, sn: idx + 1 }));
   });
 
-  return { nextRostersByUid, graduatedLearners, summary };
+  return { nextRostersByUid, graduatedLearners, summary, perClassPlan };
 }
 
 /**
